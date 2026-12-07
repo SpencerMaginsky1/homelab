@@ -7,6 +7,7 @@ Runs as spencer from a systemd user service, so the container itself never gets 
 
 Every connection starts with one JSON line:
   {"op": "status"}                       -> one JSON line back: {"ok": true, "session": <tmux session exists>}
+  {"op": "capture"}                      -> one JSON line back: {"ok": true, "text": <pane text + scrollback>}
   {"op": "attach", "cols": C, "rows": R} -> "ok\\n", then a live terminal:
       bridge -> container: raw terminal output bytes
       container -> bridge: frames of 1 type byte + 4-byte big-endian length + payload
@@ -31,12 +32,25 @@ SESSION = os.environ.get("TERM_TMUX_SESSION", "dashboard")
 START_DIR = os.path.expanduser(os.environ.get("TERM_START_DIR", "~/Desktop/Claude"))
 ADM_GID = 4
 MAX_CLIENTS = 4
+CAPTURE_LINES = 2000   # scrollback lines sent for the page's Copy view
 _clients = threading.Semaphore(MAX_CLIENTS)
 
 
 def session_exists():
     r = subprocess.run(["tmux", "has-session", "-t", f"={SESSION}"], capture_output=True, timeout=5, check=False)
     return r.returncode == 0
+
+
+def capture():
+    """Plain text of the session's active pane, scrollback included (wrapped lines joined), so the
+    phone can select and copy it: xterm.js draws on a canvas, where touch selection doesn't work."""
+    if not session_exists():
+        return {"ok": False, "error": "No tmux session is running."}
+    r = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-S", f"-{CAPTURE_LINES}", "-t", f"={SESSION}:"],
+                       capture_output=True, timeout=5, check=False)
+    if r.returncode != 0:
+        return {"ok": False, "error": r.stderr.decode(errors="replace").strip() or "tmux capture-pane failed."}
+    return {"ok": True, "text": r.stdout.decode(errors="replace").rstrip("\n") + "\n"}
 
 
 def set_size(fd, cols, rows):
@@ -120,6 +134,9 @@ def serve(conn):
             req = json.loads(line)
             if req.get("op") == "status":
                 conn.sendall((json.dumps({"ok": True, "session": session_exists()}) + "\n").encode())
+                return
+            if req.get("op") == "capture":
+                conn.sendall((json.dumps(capture()) + "\n").encode())
                 return
             if req.get("op") != "attach":
                 conn.sendall(b'{"ok": false, "error": "Bad request."}\n')
