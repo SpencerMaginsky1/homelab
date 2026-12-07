@@ -389,16 +389,10 @@ a.ev:hover strong { color: var(--accent); }
 .shterm .xterm-viewport::-webkit-scrollbar-thumb { background: var(--term-dim); border-radius: 4px; }
 .keybar { display: flex; gap: 6px; flex-wrap: wrap; }
 .keybar .chip { font-family: var(--font-data); font-size: 12px; padding: 5px 10px; }
-/* Phones (.touch): xterm's DOM renderer draws real text, but xterm.css turns selection off. Turn it back on so
-   long-press selects and copies like any page. For paste, xterm's hidden input (it sits at the cursor) is
-   stretched over the empty space right of the prompt, so long-pressing there gives the phone's own Paste. */
-.shterm.touch .xterm-rows { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+/* Phones (.touch): the terminal's text (xterm's DOM renderer draws real text) is itself the editable field, so the
+   phone's own long-press Select / Copy / Paste work anywhere on it, keyboard up or down. See shPhoneInput(). */
+.shterm.touch .xterm-rows { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; caret-color: transparent; outline: 0; }
 .shterm.touch .xterm-rows ::selection { background: #3b6fd1; color: #fff; }
-.shterm.touch .xterm .xterm-helpers { left: 0; right: 0; }
-.shterm.touch .xterm .xterm-helper-textarea {
-  z-index: 6 !important; width: auto !important; right: 0 !important; min-height: 2.4em !important;
-  font-size: 16px; color: transparent; background: transparent; caret-color: transparent;
-}
 .shstate { font-size: 12.5px; color: var(--muted); }
 .shstate.bad { color: var(--bad); }
 .term-home { display: flex; flex-direction: column; gap: 6px; }
@@ -2712,10 +2706,86 @@ function loadXterm() {
   return shell.xterm;
 }
 
+/* Phones: xterm's own input is a hidden 1-character textarea. While it has the keyboard, the phone won't select
+   anything else on the page, and it's too small and invisible to long-press for Paste. So on a touch screen the
+   rendered rows become a contenteditable field instead: long-press selects/copies the real terminal text and
+   offers Paste anywhere, keyboard up or down. Every edit is cancelled and sent to the shell, so the DOM xterm
+   draws is never changed by typing. */
+function shPhoneInput(el, t) {
+  el.classList.add("touch");
+  const rows = el.querySelector(".xterm-rows");
+  if (!rows) return;
+  rows.contentEditable = "true";
+  rows.spellcheck = false;
+  for (const [k, v] of [["autocorrect", "off"], ["autocapitalize", "off"], ["autocomplete", "off"], ["enterkeyhint", "enter"], ["role", "textbox"], ["aria-label", "Terminal"]])
+    rows.setAttribute(k, v);
+  shell.input = rows;
+  // keep xterm's mouse handling (it would move focus to its own hidden textarea) away from taps on a phone
+  for (const type of ["mousedown", "mouseup", "click", "dblclick", "contextmenu"])
+    el.addEventListener(type, (e) => e.stopPropagation(), { capture: true });
+  // xterm cancels touchmove to scroll itself; while text is selected, keep it out so the selection handles drag
+  el.addEventListener("touchmove", (e) => {
+    const sel = getSelection();
+    if (sel && !sel.isCollapsed && rows.contains(sel.anchorNode)) e.stopPropagation();
+  }, { capture: true, passive: true });
+  const DEL = { deleteContentBackward: "\x7f", deleteContentForward: "\x1b[3~", deleteWordBackward: "\x17",
+                deleteSoftLineBackward: "\x15", deleteHardLineBackward: "\x15" };
+  let composing = false;
+  rows.addEventListener("beforeinput", (e) => {
+    const it = e.inputType;
+    if (it === "insertCompositionText") return;   // can't be cancelled; compositionend sends the result
+    e.preventDefault();
+    if (it === "insertText" || it === "insertReplacementText") {
+      const d = e.data ?? (e.dataTransfer && e.dataTransfer.getData("text/plain"));
+      if (d) t.input(d);
+    } else if (it === "insertParagraph" || it === "insertLineBreak") t.input("\r");
+    else if (DEL[it]) t.input(DEL[it]);
+    else if (it === "insertFromPaste" || it === "insertFromDrop") {
+      const d = e.dataTransfer && e.dataTransfer.getData("text/plain");
+      if (d) t.paste(d);
+    }
+  });
+  rows.addEventListener("paste", (e) => {   // most browsers fire this first; cancelling it skips insertFromPaste
+    e.preventDefault(); e.stopPropagation();   // xterm's own paste listener on its element would send it a second time
+    const d = e.clipboardData && e.clipboardData.getData("text/plain");
+    if (d) t.paste(d);
+  });
+  rows.addEventListener("compositionstart", () => { composing = true; });
+  rows.addEventListener("compositionend", (e) => { composing = false; if (e.data) t.input(e.data); t.refresh(0, t.rows - 1); });
+  rows.addEventListener("input", () => { if (!composing) t.refresh(0, t.rows - 1); });   // anything that got through: redraw
+  rows.addEventListener("keydown", (e) => {   // hardware keyboards (iPad): keys that don't come as text
+    const KEYS = { ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D",
+                   Tab: "\t", Escape: "\x1b", Home: "\x1b[H", End: "\x1b[F" };
+    let d = KEYS[e.key];
+    if (!d && e.ctrlKey && !e.metaKey && e.key.length === 1 && /[a-z@[\\\]^_]/i.test(e.key)) d = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) & 31);
+    if (d) { e.preventDefault(); t.input(d); }
+  });
+  // each redraw replaces row elements, which can leave the hidden caret at the start (where Backspace does
+  // nothing); put it back at the end, unless the user is selecting text
+  t.onRender(() => {
+    if (document.activeElement !== rows) return;
+    const sel = getSelection();
+    if (!sel || !sel.isCollapsed) return;
+    const r = document.createRange(); r.selectNodeContents(rows); r.collapse(false);
+    sel.removeAllRanges(); sel.addRange(r);
+  });
+  // iOS zooms the page into any focused field under 16px; cap the zoom while the terminal is open (pinch still works)
+  const vp = document.querySelector('meta[name="viewport"]');
+  if (vp && !/maximum-scale/.test(vp.content)) { shell.vp = vp.content; vp.content += ", maximum-scale=1"; }
+}
+
+function shFocus(on) {
+  const target = shell.input || shell.t;
+  if (!target) return;
+  if (on) target.focus(); else target.blur();
+}
+
 function stopShell() {
   if (shell.ws) { shell.ws.onclose = null; shell.ws.close(); shell.ws = null; }
   if (shell.ro) { shell.ro.disconnect(); shell.ro = null; }
   if (shell.t) { shell.t.dispose(); shell.t = null; }
+  shell.input = null;
+  if (shell.vp != null) { const vp = document.querySelector('meta[name="viewport"]'); if (vp) vp.content = shell.vp; shell.vp = null; }
 }
 
 function renderTerminal(d) {
@@ -2773,14 +2843,7 @@ async function openShell() {
   const fit = new FitAddon.FitAddon();
   t.loadAddon(fit);
   t.open(el);
-  if (touch) {
-    el.classList.add("touch");
-    // xterm cancels touchmove to scroll itself; while text is selected, keep it out so the selection handles drag
-    el.addEventListener("touchmove", (e) => {
-      const sel = getSelection();
-      if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) e.stopPropagation();
-    }, { capture: true, passive: true });
-  }
+  if (touch) shPhoneInput(el, t);
   fit.fit();
   Object.assign(shell, { t, fit });
   const enc = new TextEncoder();
@@ -2802,7 +2865,7 @@ function connectShell() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/terminal/ws?cols=${t.cols}&rows=${t.rows}`);
   ws.binaryType = "arraybuffer";
   shell.ws = ws;
-  ws.onopen = () => { shell.opened = true; shState("Connected · closing this page leaves the session running", false, false); t.focus(); };
+  ws.onopen = () => { shell.opened = true; shState("Connected · closing this page leaves the session running", false, false); shFocus(true); };
   ws.onmessage = (e) => { if (e.data instanceof ArrayBuffer) t.write(new Uint8Array(e.data)); };
   ws.onclose = (e) => {
     if (shell.ws !== ws) return;
@@ -2826,7 +2889,7 @@ function shKey([, seq, kind]) {
   else if (kind === "scroll") { if (!shell.scrolling) { send(SH_SCROLL_ON); shScrolling(true); } send(seq); }
   else { send(seq); if (SH_LEAVES_SCROLL.has(seq)) shScrolling(false); }
   // reading back through output shouldn't pop the keyboard up over the page; typing keys bring it back
-  if (shell.scrolling) shell.t.blur(); else shell.t.focus();
+  shFocus(!shell.scrolling);
 }
 
 document.addEventListener("submit", async (e) => {
