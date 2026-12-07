@@ -392,7 +392,9 @@ a.ev:hover strong { color: var(--accent); }
 /* Phones (.touch): the terminal's text (xterm's DOM renderer draws real text) is itself the editable field, so the
    phone's own long-press Select / Copy / Paste work anywhere on it, keyboard up or down. See shPhoneInput(). */
 .shterm.touch .xterm-rows { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; caret-color: transparent; outline: 0; }
-.shterm.touch .xterm-rows ::selection { background: #3b6fd1; color: #fff; }
+/* iOS tints its selection highlight and drag handles with the caret colour, so it's only hidden while nothing is
+   selected; a held touch (before iOS's long-press fires) or a selection switches it to the system blue */
+.shterm.touch.selecting .xterm-rows { caret-color: #007aff; }
 .shstate { font-size: 12.5px; color: var(--muted); }
 .shstate.bad { color: var(--bad); }
 .term-home { display: flex; flex-direction: column; gap: 6px; }
@@ -2760,6 +2762,29 @@ function shPhoneInput(el, t) {
     if (!d && e.ctrlKey && !e.metaKey && e.key.length === 1 && /[a-z@[\\\]^_]/i.test(e.key)) d = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) & 31);
     if (d) { e.preventDefault(); t.input(d); }
   });
+  // native selection look: blue caret colour (iOS's highlight + handles) while a press is held or text is selected
+  let holdTimer = null;
+  const selected = () => { const sel = getSelection(); return !!sel && !sel.isCollapsed && rows.contains(sel.anchorNode); };
+  el.addEventListener("touchstart", () => { clearTimeout(holdTimer); holdTimer = setTimeout(() => el.classList.add("selecting"), 250); }, { passive: true });
+  const release = () => { clearTimeout(holdTimer); if (!selected()) el.classList.remove("selecting"); };
+  el.addEventListener("touchend", release, { passive: true });
+  el.addEventListener("touchcancel", release, { passive: true });
+  shell.onSel = () => el.classList.toggle("selecting", selected());
+  document.addEventListener("selectionchange", shell.onSel);
+  // double-tap anywhere pastes the clipboard into the shell (so at the $ prompt, wherever the tap was)
+  let lastTap = null, moved = false;
+  el.addEventListener("touchstart", (e) => { moved = false; if (e.touches.length > 1) lastTap = null; }, { passive: true, capture: true });
+  el.addEventListener("touchmove", () => { moved = true; }, { passive: true, capture: true });
+  el.addEventListener("touchend", (e) => {
+    const p = e.changedTouches[0];
+    if (moved || !p || e.touches.length) { lastTap = null; return; }
+    const now = Date.now();
+    if (lastTap && now - lastTap.at < 350 && Math.hypot(p.clientX - lastTap.x, p.clientY - lastTap.y) < 40) {
+      lastTap = null;
+      e.preventDefault();   // stops iOS's double-tap word selection
+      shDoubleTapPaste(t);
+    } else lastTap = { at: now, x: p.clientX, y: p.clientY };
+  }, { passive: false, capture: true });
   // each redraw replaces row elements, which can leave the hidden caret at the start (where Backspace does
   // nothing); put it back at the end, unless the user is selecting text
   t.onRender(() => {
@@ -2774,6 +2799,18 @@ function shPhoneInput(el, t) {
   if (vp && !/maximum-scale/.test(vp.content)) { shell.vp = vp.content; vp.content += ", maximum-scale=1"; }
 }
 
+function shDoubleTapPaste(t) {
+  const note = (msg) => {
+    shState(msg, true, false);
+    setTimeout(() => { if (shell.ws && shell.ws.readyState === 1) shState("Connected · closing this page leaves the session running", false, false); }, 5000);
+  };
+  if (!window.isSecureContext || !navigator.clipboard || !navigator.clipboard.readText)
+    return note("Double-tap paste needs the https address. Here, long-press and tap Paste.");
+  navigator.clipboard.readText()   // iOS may show its own small Paste button to confirm
+    .then((txt) => { if (txt) t.paste(txt.replace(/\r\n?/g, "\n")); })
+    .catch(() => note("Couldn't read the clipboard. Long-press and tap Paste instead."));
+}
+
 function shFocus(on) {
   const target = shell.input || shell.t;
   if (!target) return;
@@ -2785,6 +2822,7 @@ function stopShell() {
   if (shell.ro) { shell.ro.disconnect(); shell.ro = null; }
   if (shell.t) { shell.t.dispose(); shell.t = null; }
   shell.input = null;
+  if (shell.onSel) { document.removeEventListener("selectionchange", shell.onSel); shell.onSel = null; }
   if (shell.vp != null) { const vp = document.querySelector('meta[name="viewport"]'); if (vp) vp.content = shell.vp; shell.vp = null; }
 }
 
