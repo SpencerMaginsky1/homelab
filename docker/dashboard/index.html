@@ -2683,7 +2683,10 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && lo
 const shell = { t: null, fit: null, ws: null, ro: null, opened: false, xterm: null };
 const SH_KEYS = [["Esc", "\x1b"], ["Tab", "\t"], ["Ctrl+C", "\x03"], ["Ctrl+D", "\x04"], ["Ctrl+L", "\x0c"],
   ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["←", "\x1b[D"], ["→", "\x1b[C"],
-  ["Scroll", "\x02["], ["PgUp", "\x1b[5~"], ["PgDn", "\x1b[6~"]];   // Scroll = tmux copy mode (Ctrl+B [), Esc leaves it
+  ["Scroll", "", "toggle"], ["PgUp", "\x1b[5~", "scroll"], ["PgDn", "\x1b[6~", "scroll"]];
+// Scroll is an on/off button for tmux's scroll (copy) mode: on = Ctrl+B [, off = q, which drops back to the prompt.
+// The page tracks the mode (keys that leave it, typed or tapped, clear it) so q is only sent while scrolling.
+const SH_SCROLL_ON = "\x02[", SH_SCROLL_OFF = "q", SH_LEAVES_SCROLL = new Set(["q", "\r", "\x1b", "\x03"]);
 
 function renderTermPanel(d) {
   if (!$("term-state")) return;
@@ -2733,7 +2736,7 @@ function renderTerminal(d) {
       <p class="form-error" id="sh-login-err" hidden></p>
       <p class="note">This is a full shell on the server as spencer (sudo still asks for your Linux password). It stays unlocked until the dashboard locks.</p>`;
   else body = `<div class="shterm" id="sh-term"></div>
-      <div class="keybar" aria-label="Extra keys">${SH_KEYS.map(([k], i) => `<button class="chip" type="button" data-shkey="${i}">${esc(k)}</button>`).join("")}</div>
+      <div class="keybar" aria-label="Extra keys">${SH_KEYS.map(([k, , kind], i) => `<button class="chip" type="button" data-shkey="${i}"${kind === "toggle" ? ' aria-pressed="false"' : ""}>${esc(k)}</button>`).join("")}</div>
       <div class="toolbar"><span class="shstate" id="sh-state">Connecting…</span><span class="grow"></span>
         <button class="btn" type="button" id="sh-reconnect" hidden>Reconnect</button>
         <button class="btn" type="button" id="sh-lock">Lock terminal</button></div>`;
@@ -2782,7 +2785,7 @@ async function openShell() {
   Object.assign(shell, { t, fit });
   const enc = new TextEncoder();
   const sendBytes = (bytes) => { if (shell.ws && shell.ws.readyState === 1) shell.ws.send(bytes); };
-  t.onData((s) => sendBytes(enc.encode(s)));
+  t.onData((s) => { if (shell.scrolling && SH_LEAVES_SCROLL.has(s)) shScrolling(false); sendBytes(enc.encode(s)); });
   t.onBinary((s) => sendBytes(Uint8Array.from(s, (c) => c.charCodeAt(0) & 255)));
   t.onResize(({ cols, rows }) => { if (shell.ws && shell.ws.readyState === 1) shell.ws.send(JSON.stringify({ resize: [cols, rows] })); });
   shell.ro = new ResizeObserver(() => { try { fit.fit(); } catch {} });
@@ -2794,6 +2797,7 @@ function connectShell() {
   const t = shell.t;
   if (!t) return;
   shell.opened = false;
+  shScrolling(false);
   shState("Connecting…", false, false);
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/terminal/ws?cols=${t.cols}&rows=${t.rows}`);
   ws.binaryType = "arraybuffer";
@@ -2810,6 +2814,21 @@ function connectShell() {
   };
 }
 
+function shScrolling(on) {
+  shell.scrolling = on;
+  const b = document.querySelector('[data-shkey][aria-pressed]');
+  if (b) b.setAttribute("aria-pressed", on ? "true" : "false");
+}
+
+function shKey([, seq, kind]) {
+  const send = (str) => shell.ws.send(new TextEncoder().encode(str));
+  if (kind === "toggle") { send(shell.scrolling ? SH_SCROLL_OFF : SH_SCROLL_ON); shScrolling(!shell.scrolling); }
+  else if (kind === "scroll") { if (!shell.scrolling) { send(SH_SCROLL_ON); shScrolling(true); } send(seq); }
+  else { send(seq); if (SH_LEAVES_SCROLL.has(seq)) shScrolling(false); }
+  // reading back through output shouldn't pop the keyboard up over the page; typing keys bring it back
+  if (shell.scrolling) shell.t.blur(); else shell.t.focus();
+}
+
 document.addEventListener("submit", async (e) => {
   if (e.target.id !== "sh-login") return;
   e.preventDefault();
@@ -2823,7 +2842,7 @@ document.addEventListener("submit", async (e) => {
 });
 document.addEventListener("click", (e) => {
   const k = e.target.closest("[data-shkey]");
-  if (k && shell.ws && shell.ws.readyState === 1) { shell.ws.send(new TextEncoder().encode(SH_KEYS[+k.dataset.shkey][1])); shell.t.focus(); return; }
+  if (k && shell.ws && shell.ws.readyState === 1) { shKey(SH_KEYS[+k.dataset.shkey]); return; }
   if (e.target.id === "sh-reconnect") { connectShell(); return; }
   if (e.target.id === "sh-lock") { postJSON("/api/terminal/lock", {}).catch(() => {}).finally(() => loadDetail(false)); return; }
 });

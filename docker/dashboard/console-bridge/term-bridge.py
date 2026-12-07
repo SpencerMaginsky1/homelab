@@ -60,7 +60,11 @@ def attach(conn, cols, rows):
     pid, fd = pty.fork()
     if pid == 0:   # child: becomes the tmux client in the new terminal
         os.chdir(START_DIR if os.path.isdir(START_DIR) else os.path.expanduser("~"))
-        os.execvpe("tmux", ["tmux", "new-session", "-A", "-s", SESSION, "-c", os.getcwd()], env)
+        # assume-paste-time 0: tmux otherwise ignores key bindings that arrive within 1 ms of each other (it takes
+        # them for pasted text), so the page's Scroll/PgUp/q taps would be lost whenever the network delivers them
+        # bunched. Real pastes still arrive as pastes: xterm.js sends them bracketed.
+        os.execvpe("tmux", ["tmux", "new-session", "-A", "-s", SESSION, "-c", os.getcwd(),
+                            ";", "set-option", "assume-paste-time", "0"], env)
     set_size(fd, cols, rows)
     os.set_blocking(fd, False)
     print(f"attach (pid {pid}, {cols}x{rows})", flush=True)
