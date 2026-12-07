@@ -389,17 +389,16 @@ a.ev:hover strong { color: var(--accent); }
 .shterm .xterm-viewport::-webkit-scrollbar-thumb { background: var(--term-dim); border-radius: 4px; }
 .keybar { display: flex; gap: 6px; flex-wrap: wrap; }
 .keybar .chip { font-family: var(--font-data); font-size: 12px; padding: 5px 10px; }
-.keybar .chip.act { font-family: inherit; color: var(--accent); }
-/* Paste / Copy sheet: xterm.js draws on a canvas, so phones can't long-press to paste or select in it */
-.shsheet { display: flex; flex-direction: column; gap: 8px; background: var(--sunk); border-radius: 8px; padding: 10px; }
-.shsheet textarea {
-  width: 100%; box-sizing: border-box; resize: vertical; font-family: var(--font-data); font-size: 13px; line-height: 1.45;
-  background: var(--term-bg); color: var(--term-fg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; outline: 0;
+/* Phones (.touch): xterm's DOM renderer draws real text, but xterm.css turns selection off. Turn it back on so
+   long-press selects and copies like any page. For paste, xterm's hidden input (it sits at the cursor) is
+   stretched over the empty space right of the prompt, so long-pressing there gives the phone's own Paste. */
+.shterm.touch .xterm-rows { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.shterm.touch .xterm-rows ::selection { background: #3b6fd1; color: #fff; }
+.shterm.touch .xterm .xterm-helpers { left: 0; right: 0; }
+.shterm.touch .xterm .xterm-helper-textarea {
+  z-index: 6 !important; width: auto !important; right: 0 !important; min-height: 2.4em !important;
+  font-size: 16px; color: transparent; background: transparent; caret-color: transparent;
 }
-.shsheet textarea:focus { border-color: var(--accent); }
-.shsheet textarea.paste { min-height: 84px; }
-.shsheet textarea.copy { height: 45vh; height: 45dvh; white-space: pre; overflow: auto; }
-.shsheet .toolbar .btn { font-size: 13px; }
 .shstate { font-size: 12.5px; color: var(--muted); }
 .shstate.bad { color: var(--bad); }
 .term-home { display: flex; flex-direction: column; gap: 6px; }
@@ -2683,7 +2682,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && lo
    as soon as either locks. Closing the page only detaches; the session keeps running. */
 const shell = { t: null, fit: null, ws: null, ro: null, opened: false, xterm: null };
 const SH_KEYS = [["Esc", "\x1b"], ["Tab", "\t"], ["Ctrl+C", "\x03"], ["Ctrl+D", "\x04"], ["Ctrl+L", "\x0c"],
-  ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["←", "\x1b[D"], ["→", "\x1b[C"]];
+  ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["←", "\x1b[D"], ["→", "\x1b[C"],
+  ["Scroll", "\x02["], ["PgUp", "\x1b[5~"], ["PgDn", "\x1b[6~"]];   // Scroll = tmux copy mode (Ctrl+B [), Esc leaves it
 
 function renderTermPanel(d) {
   if (!$("term-state")) return;
@@ -2733,9 +2733,7 @@ function renderTerminal(d) {
       <p class="form-error" id="sh-login-err" hidden></p>
       <p class="note">This is a full shell on the server as spencer (sudo still asks for your Linux password). It stays unlocked until the dashboard locks.</p>`;
   else body = `<div class="shterm" id="sh-term"></div>
-      <div class="keybar" aria-label="Extra keys">${SH_KEYS.map(([k], i) => `<button class="chip" type="button" data-shkey="${i}">${esc(k)}</button>`).join("")}
-        <button class="chip act" type="button" data-shact="paste">Paste</button><button class="chip act" type="button" data-shact="copy">Copy</button></div>
-      <div class="shsheet" id="sh-sheet" hidden></div>
+      <div class="keybar" aria-label="Extra keys">${SH_KEYS.map(([k], i) => `<button class="chip" type="button" data-shkey="${i}">${esc(k)}</button>`).join("")}</div>
       <div class="toolbar"><span class="shstate" id="sh-state">Connecting…</span><span class="grow"></span>
         <button class="btn" type="button" id="sh-reconnect" hidden>Reconnect</button>
         <button class="btn" type="button" id="sh-lock">Lock terminal</button></div>`;
@@ -2763,14 +2761,23 @@ async function openShell() {
   const css = getComputedStyle(document.documentElement), v = (k) => css.getPropertyValue(k).trim();
   try { await document.fonts.load('13px "JetBrains Mono"'); } catch {}
   if (!$("sh-term") || shell.t) return;   // navigated away while loading
+  const touch = matchMedia("(pointer: coarse)").matches;
   const t = new Terminal({
-    cursorBlink: true, scrollback: 5000, fontFamily: v("--font-data"), fontSize: matchMedia("(max-width: 700px)").matches ? 12 : 13.5,
+    cursorBlink: !touch,   // a blinking cursor re-draws its row, which would drop a native selection on it scrollback: 5000, fontFamily: v("--font-data"), fontSize: matchMedia("(max-width: 700px)").matches ? 12 : 13.5,
     theme: { background: v("--term-bg"), foreground: v("--term-fg"), cursor: v("--term-fg"), selectionBackground: "#3b4b5e",
              red: v("--term-bad"), green: v("--term-ok"), yellow: v("--term-warn"), blue: v("--term-accent") },
   });
   const fit = new FitAddon.FitAddon();
   t.loadAddon(fit);
   t.open(el);
+  if (touch) {
+    el.classList.add("touch");
+    // xterm cancels touchmove to scroll itself; while text is selected, keep it out so the selection handles drag
+    el.addEventListener("touchmove", (e) => {
+      const sel = getSelection();
+      if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) e.stopPropagation();
+    }, { capture: true, passive: true });
+  }
   fit.fit();
   Object.assign(shell, { t, fit });
   const enc = new TextEncoder();
@@ -2803,66 +2810,6 @@ function connectShell() {
   };
 }
 
-/* Paste and Copy for phones. Paste: a normal text box (long-press paste works there), sent with
-   xterm's paste() so bracketed paste and newlines behave as if pasted on a desktop. Copy: the tmux pane
-   and its scrollback as plain text from the server, in a read-only box where touch selection works. */
-function shSheet(mode) {
-  const el = $("sh-sheet");
-  if (!el) return;
-  if (!mode || el.dataset.mode === mode && !el.hidden) { el.hidden = true; el.dataset.mode = ""; el.innerHTML = ""; return; }
-  el.dataset.mode = mode; el.hidden = false;
-  const box = (cls, ro) => `<textarea class="${cls}" id="sh-text" ${ro ? "readonly" : ""} autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" wrap="off"></textarea>`;
-  if (mode === "paste") {
-    el.innerHTML = `${box("paste", false)}
-      <div class="toolbar"><span class="note" id="sh-sheet-note">Paste or type here, then send it to the shell.</span><span class="grow"></span>
-        <button class="btn" type="button" data-shsheet="close">Cancel</button>
-        <button class="btn" type="button" data-shsheet="send">Send</button>
-        <button class="btn primary" type="button" data-shsheet="run">Send + Enter</button></div>`;
-    const ta = $("sh-text");
-    ta.focus();
-    if (window.isSecureContext && navigator.clipboard && navigator.clipboard.readText)   // fills it in where the browser allows
-      navigator.clipboard.readText().then((txt) => { if (txt && !ta.value) { ta.value = txt; ta.select(); } }).catch(() => {});
-  } else {
-    el.innerHTML = `${box("copy", true)}
-      <div class="toolbar"><span class="note" id="sh-sheet-note">Loading…</span><span class="grow"></span>
-        <button class="btn" type="button" data-shsheet="close">Close</button>
-        <button class="btn" type="button" data-shsheet="refresh">Refresh</button>
-        <button class="btn primary" type="button" data-shsheet="copyall">Copy all</button></div>`;
-    shCapture();
-  }
-  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-}
-
-async function shCapture() {
-  const ta = $("sh-text"), note = $("sh-sheet-note");
-  if (!ta || !note) return;
-  try {
-    const { text } = await api("/api/terminal/capture");
-    ta.value = text; ta.scrollTop = ta.scrollHeight;
-    note.textContent = "Long-press to select part of it, or copy it all.";
-  } catch (ex) { note.textContent = ex.message; }
-}
-
-async function shCopy(text) {
-  try { await navigator.clipboard.writeText(text); return true; }
-  catch {
-    const ta = $("sh-text");   // plain http has no clipboard API: select it and use the old copy command
-    ta.focus(); ta.select();
-    try { return document.execCommand("copy"); } catch { return false; }
-  }
-}
-
-function shSend(enter) {
-  const ta = $("sh-text"), note = $("sh-sheet-note");
-  if (!ta || !shell.t) return;
-  if (!shell.ws || shell.ws.readyState !== 1) { note.textContent = "Not connected. Reconnect first."; return; }
-  const txt = ta.value.replace(/\r\n?/g, "\n");
-  if (txt) shell.t.paste(enter ? txt.replace(/\n+$/, "") : txt);
-  if (enter) shell.ws.send(new TextEncoder().encode("\r"));
-  shSheet(null);
-  shell.t.focus();
-}
-
 document.addEventListener("submit", async (e) => {
   if (e.target.id !== "sh-login") return;
   e.preventDefault();
@@ -2877,20 +2824,6 @@ document.addEventListener("submit", async (e) => {
 document.addEventListener("click", (e) => {
   const k = e.target.closest("[data-shkey]");
   if (k && shell.ws && shell.ws.readyState === 1) { shell.ws.send(new TextEncoder().encode(SH_KEYS[+k.dataset.shkey][1])); shell.t.focus(); return; }
-  const a = e.target.closest("[data-shact]");
-  if (a) { shSheet(a.dataset.shact); return; }
-  const b = e.target.closest("[data-shsheet]");
-  if (b) {
-    const op = b.dataset.shsheet;
-    if (op === "close") { shSheet(null); if (shell.t) shell.t.focus(); }
-    else if (op === "send" || op === "run") shSend(op === "run");
-    else if (op === "refresh") shCapture();
-    else if (op === "copyall") {
-      const ta = $("sh-text");
-      shCopy(ta.value).then((ok) => { $("sh-sheet-note").textContent = ok ? "Copied." : "Couldn't copy. Long-press to select it instead."; });
-    }
-    return;
-  }
   if (e.target.id === "sh-reconnect") { connectShell(); return; }
   if (e.target.id === "sh-lock") { postJSON("/api/terminal/lock", {}).catch(() => {}).finally(() => loadDetail(false)); return; }
 });

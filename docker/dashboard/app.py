@@ -29,7 +29,6 @@ the page reports activity with POST /api/auth/active, and its own background ref
 Terminal (a shell as spencer through term-bridge on the host; its own password, TERMINAL_PASSWORD_HASH):
   GET  /api/terminal        {"configured", "unlocked", "bridge", "session"}
   POST /api/terminal/login {"password"} | lock
-  GET  /api/terminal/capture  {"text"}: the tmux pane + scrollback as plain text (phone Copy view)
   GET  /api/terminal/ws     WebSocket: binary frames = terminal bytes both ways; text {"resize": [cols, rows]}
   The terminal unlock belongs to the dashboard session, so it ends when the dashboard locks.
 """
@@ -1267,24 +1266,6 @@ def terminal_status(dash_tok):
     return out
 
 
-def terminal_capture():
-    """The tmux pane as plain text (scrollback too) for the page's Copy view."""
-    try:
-        with closing(term_bridge({"op": "capture"})) as s:
-            buf = b""
-            while len(buf) < 8 << 20:   # the bridge closes after its one reply line
-                chunk = s.recv(65536)
-                if not chunk:
-                    break
-                buf += chunk
-            r = json.loads(buf or b"{}")
-    except (OSError, ValueError):
-        return 503, {"error": "The terminal bridge isn't answering. Restart it: systemctl --user restart term-bridge"}
-    if not r.get("ok"):
-        return 503, {"error": r.get("error") or "The terminal bridge couldn't read the session."}
-    return 200, {"text": r.get("text", "")}
-
-
 # --- minimal WebSocket server side (RFC 6455), enough for one terminal stream
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -1632,10 +1613,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, terminal_status(self.cookie("dashsess")))
             if p == "/api/terminal/ws":
                 return self.terminal_ws()
-            if p == "/api/terminal/capture":
-                if not term_authed(self.cookie("dashsess")):
-                    return self.send(401, {"error": "Unlock the terminal first."})
-                return self.send(*terminal_capture())
             if p == "/api/minecraft":
                 return self.send(200, minecraft_detail(self.authed()))
             if p == "/api/console/log":
