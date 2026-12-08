@@ -21,6 +21,7 @@ The drive lost power about 22 times a day from install until a faulty Molex-to-S
 | `UPGRADE-26.04.md` | The Ubuntu 25.04 → 26.04.1 LTS upgrade plan, done 2026-10-20, with notes on the kernel 7.0 SATA crash. Keep it until the kernel issue is resolved. |
 | `golf-server/` | `golf-serve` (a web server that hides `.git`), unit and `install.sh` for `homelab-golf.service`, which serves a friend's golf app from `~/Desktop/GolfApp` on port 8001 to the LAN and tailnet (3.12). |
 | `github/` | `sync-repos.sh` copies this folder, the Docker Compose files and the Minecraft start scripts to two GitHub repos: **`SpencerMaginsky1/homelab-private`** (private; the real files) and **`SpencerMaginsky1/homelab`** (public, linked on the resume; IPs, domains and names swapped for placeholders, with `PUBLIC-README.md` as its front page). It never copies `.env` files or data, blanks the Dawarich signing key, and refuses to commit if a secret or personal detail slips through. The ship tracker goes only to the private repo. After editing docs or scripts, run `~/Desktop/Claude/github/sync-repos.sh` to preview the changes, then `… --push "message"`. The working copies are in `~/repos/`. |
+| `pi-routing/` | TV-only exit node (4.1, 4.3): the routing dispatcher source `50-policy-routing` and `tv-only-routing.sh` (`try` with 10-minute auto-undo, `keep`, `undo`, `test`; run with sudo). |
 | `docs-server/` | Unit plus `install.sh` for `homelab-docs.service`, the localhost-only web server for this folder (7 → *Viewing the network diagram*). |
 
 ---
@@ -408,15 +409,16 @@ All times are New York time. Every push goes to the same private ntfy topic, and
 
 ## 4. How traffic flows (the important, non-obvious part)
 
-### 4.1 This server → internet: through the Pi exit node
+### 4.1 Exit node: only the TV goes through the Pi (since 2026-12-08)
 ```
 tailscale set --exit-node=raspberrypi --exit-node-allow-lan-access=true
 ```
 - **`--exit-node-allow-lan-access=true` is required.** Without it, Tailscale's routing table 52 sends replies to LAN devices into the tunnel. **SSH from the LAN drops instantly.**
 - The setting is saved by Tailscale and survives reboots.
-- **Consequence: when the Pi is unreachable, this server has no outbound internet at all** (nothing falls back to the home connection). Inbound connections (Minecraft), LAN services and the DuckDNS updater keep working, because they use the home connection (4.3). Anything that reaches out stops: the ship tracker's live feed, package and image updates, and name lookups.
+- **Since 2026-12-08 only forwarded LAN clients (the TV) use the Pi.** Traffic this server and its containers start goes out the home connection (public IP = home WAN), through rules 5259-5263 (4.3). A Pi outage now only takes the TV offline. The server uses the home router for DNS (`tailscale set --accept-dns=false`), because with an exit node Tailscale's DNS is forwarded through the Pi; so MagicDNS names (`raspberrypi`) don't resolve on this server, use the 100.x IPs. Switch or check with `sudo bash ~/Desktop/Claude/pi-routing/tv-only-routing.sh test|undo`; `undo` and `try` restart `cloudflared-hunt` and `ships`, whose open connections don't survive a route change.
+- **Before 2026-12-08: when the Pi was unreachable, this server had no outbound internet at all** (nothing falls back to the home connection). Inbound connections (Minecraft), LAN services and the DuckDNS updater keep working, because they use the home connection (4.3). Anything that reaches out stops: the ship tracker's live feed, package and image updates, and name lookups.
 - **Pi outages seen so far** (from Uptime Kuma and the Tailscale log): **2026-11-06 about 08:30 to 08:34** and **2026-11-16 05:37 to 06:22**. Both times the three alerts were one event, in the order Kuma checks them: *Exit Node - Pi Reachable* (the real failure), *Exit Node - Traffic via PI* (no internet, so the lookup of `ifconfig.me` failed), *Ship Tracker* (its `/health` goes 503 when the live feed is disconnected; it recovered 3 minutes after the Pi). The Pi did **not** reboot (36 days of uptime on 2026-11-16), came back on the same WAN IP, and is wired (`eth0`), so the internet at the Pi's location dropped (provider or router there). Not narrowed further: this server has no login on the Pi to read its log.
-- **Under consideration (2026-11-16, not decided):** route only the TV through the Pi and let this server's own traffic use the home connection. See the to-do in section 9.
+- **2026-12-08 14:03 onward:** the internet at the Pi's location got flaky (Pi tunnel fine at ~20 ms, but 700-1,100 ms and dropped connections beyond it), which is what pushed the TV-only switch. The Pi also has no working IPv6, which caused steady IPv6 timeouts in the tailscaled log; now the server's own IPv6 fails at once instead.
 
 ### 4.2 LAN devices → this server → Pi → internet (gateway mode)
 This server is a "one-armed" gateway: it has a single NIC, on the same subnet as its clients.
@@ -437,11 +439,18 @@ This server is a "one-armed" gateway: it has a single NIC, on the same subnet as
 ```
 5208: from all to 172.16.0.0/12 lookup main     # replies to Docker networks
 5209: from 192.168.1.179 lookup 128              # LAN-IP-sourced traffic goes out the home WAN, not the tunnel
-5210+ / 5270: Tailscale's own rules (table 52 = exit node)
+5210-5250: Tailscale's own fwmark rules
+5259: iif lo to 34.160.111.145 lookup 52           # ifconfig.me stays on the Pi path: Kuma "Traffic via PI" + health check test the TV's route
+5260: iif lo lookup 52 suppress_prefixlength 0     # this server -> tailnet peers (table 52 without its default route)
+5261: from 172.16.0.0/12 lookup 52 suppress_prefixlength 0   # containers -> tailnet peers
+5262: iif lo lookup main                           # this server -> everything else: home connection
+5263: from 172.16.0.0/12 lookup main               # containers -> everything else: home connection
+5270: Tailscale's table 52 (exit node): only forwarded LAN clients (the TV) still reach it
+IPv6: 5260 + 5262 as above, then 5263 iif lo unreachable (no home IPv6; fail fast)
 ```
 - **Table 128** has `192.168.1.0/24 dev enp2s0` and `default via 192.168.1.1`. Rule **5209** makes anything sent *from* the LAN IP use the normal home connection. That keeps inbound connections (for example the router's port-forward to Minecraft) answered from the same IP they arrived on, instead of the replies going out through the Pi.
 - Rule **5208** exists because of 5209. Containers on Docker bridges (such as the dashboard and Dawarich) that connect to `192.168.1.179:<port>`. The replies are sent *from* 192.168.1.179, and without 5208 table 128 would send them to the router instead of back to the bridge. Symptom: a container gets "connect timeout" on Uptime Kuma or Beszel.
-- **Made persistent by** the NetworkManager dispatcher script **`/etc/NetworkManager/dispatcher.d/50-policy-routing`** (root:root 755). It runs on `enp2s0` up, DHCP renewals and reapply. It reads the current IP, gateway and subnet, then re-adds both rules at **fixed priorities 5208/5209**, so they always sit above Tailscale's. It logs with tag `policy-routing`.
+- **Made persistent by** the NetworkManager dispatcher script **`/etc/NetworkManager/dispatcher.d/50-policy-routing`** (root:root 755). It runs on `enp2s0` up, DHCP renewals and reapply. It reads the current IP, gateway and subnet, then re-adds the rules at **fixed priorities 5208/5209 and 5259-5263** (source: `pi-routing/50-policy-routing`; the pre-2026-12-08 version is `/etc/NetworkManager/dispatcher.d.bak-tv-only-50-policy-routing`), so they always sit above Tailscale's. It logs with tag `policy-routing`.
 
 
 ---
@@ -573,6 +582,7 @@ Replaces `scp` for moving files between the Windows PC and the server. The serve
 **Why localhost only:** binding to `0.0.0.0` would make it reachable from the whole LAN and tailnet, and it would also need a ufw rule for port 8000. The SSH tunnel avoids both.
 
 ## 8. Undo the gateway / exit-node setup
+To go back from TV-only to everything through the Pi: `sudo bash ~/Desktop/Claude/pi-routing/tv-only-routing.sh undo` (also reinstall the pre-12-08 health check, which expects the Pi IP). To remove the gateway entirely:
 ```bash
 sudo tailscale set --exit-node=
 sudo rm /etc/sysctl.d/99-gateway.conf && sudo sysctl --system
@@ -583,12 +593,8 @@ sudo ufw reload
 Leave the policy-routing dispatcher in place unless you also remove whatever needed rule 5209.
 
 ## 9. Open to-dos
-- [ ] **PRIORITY: change how the exit node works so a Pi outage stops taking everything down (raised 2026-11-16, made priority 2026-11-28; do it when Spencer is home).** 2026-11-28 the Pi was unplugged 00:30-15:12: the server had no internet for ~15 h, so the Cloudflare tunnel dropped and the friend-hosted sites (scavenger hunt, MET capture 3.20) were offline the whole time, plus DuckDNS, the 04:00 updater, the health check's ntfy report and the Ship Tracker feed. After the Pi came back, the tunnel (`systemctl --user restart cloudflared-hunt`) and the Ship Tracker (`docker restart ships`) still needed a manual restart. Plan: **option 1, TV only** (Spencer's preference). Today the whole server uses the Pi as its exit node and the TV rides on that. Options:
-  1. **TV only:** keep forwarding the TV (and any other LAN client pointed at this gateway) into the tunnel, but send traffic that starts on this server and in its containers out the home connection. A Pi outage would then only affect the TV. Costs: the server's outbound traffic shows the home IP; it is a policy-routing change (needs sudo, test with a second SSH session open, 4.3); the two *Exit Node* Kuma monitors, the health check's "public IP is the Pi's" test and `EXPECTED_EXIT_IP` would need rewriting, because they assume the current design.
-  2. **Keep the current design, add a fallback:** a small watcher that turns the exit node off when the Pi has been unreachable for a few minutes and back on when it returns. Costs: during the fallback the server (and the TV) show the home IP.
-  3. **Leave as is** and accept that short Pi outages take the server's outbound internet with them.
-  - Either way, consider giving this server an SSH key on the Pi (read-only use), so the next outage can be diagnosed from the Pi's own log.
-  - Open question to answer first: was the server itself ever meant to exit from the Pi's location, or was that only ever needed for the TV?
+- [x] ~~**PRIORITY: change how the exit node works so a Pi outage stops taking everything down.**~~ Done 2026-12-08: option 1, TV only (4.1, 4.3). Applied with `pi-routing/tv-only-routing.sh try` then `keep`; health check reinstalled (server = home IP, ifconfig.me = Pi IP; a Pi outage is now a warning). Checked: server and containers exit as the home IP, ifconfig.me as the Pi, DNS, tailnet and LAN fine, IPv6 fails fast, Cloudflare tunnel and Ship Tracker reconnected, all 13 Kuma monitors up, TV checked by Spencer.
+  - Still worth doing: give this server an SSH key on the Pi (read-only use), so the next outage at the Pi's location can be diagnosed from the Pi's own log.
 - [x] ~~**Upgrade to Ubuntu 26.04.1 LTS.**~~ Done 2026-10-20 over SSH ([UPGRADE-26.04.md](UPGRADE-26.04.md)).
 - [ ] **Get off the pinned 6.14 kernel.** It gets no security updates on 26.04. Test kernel 7.0 with SATA link power management off (`ahci.mobile_lpm_policy=1` added to `GRUB_CMDLINE_LINUX_DEFAULT`), booting it once with `grub-reboot` so a bad boot falls back to 6.14. Watch `journalctl -k | grep ata4` under disk load. If it's clean, make 7.0 the default again. Otherwise try `libata.force=4.00:noncq`, or wait for a newer 7.0 point release. Take fresh backups first.
 - [ ] **Dawarich 1.22.0 follow-up (added 2026-11-08):** on the map (http://192.168.1.179:3000/map), click the gear icon on the left edge to open Settings. Under **Track generation**, optionally turn on **Split Tracks at midnight** and press **Apply Settings**, then press **Recalculate tracks & stats**. Under **GPS Noise Filtering**, press **Re-evaluate past data** (press Apply Settings first if you changed a filter). Both run as background jobs, and settings stay locked until they finish.

@@ -105,15 +105,22 @@ else
   ok "Tailscale up"
   exit_online=$(jq -r '.ExitNodeStatus.Online // empty' <<<"$ts_json")
   if [[ -z $exit_online ]]; then fail "No exit node is set (should be raspberrypi)"
-  elif [[ $exit_online != true ]]; then fail "Exit node raspberrypi is OFFLINE"
+  elif [[ $exit_online != true ]]; then warn "Exit node raspberrypi is OFFLINE (the TV has no internet; the server is unaffected)"
   else ok "Exit node online"; fi
 fi
 
-pub_ip=$(curl -4 -s -m 10 https://ifconfig.me/ip || true)
+# TV-only exit node (README 4.3): the server's own traffic uses the home connection; only forwarded LAN
+# clients (the TV) use the Pi. ifconfig.me is pinned to the Pi path by rule 5259, so it tests the TV's route.
+pub_ip=$(curl -4 -s -m 10 https://icanhazip.com | tr -d '[:space:]' || true)
 if   [[ -z $pub_ip ]]; then fail "No internet (public IP lookup failed)"
-elif [[ $pub_ip == "$HOME_WAN_IP" ]]; then fail "Traffic is NOT going through the Pi (public IP is home WAN $pub_ip)"
-elif [[ $pub_ip != "$EXPECTED_EXIT_IP" ]]; then warn "Public IP is $pub_ip, expected $EXPECTED_EXIT_IP (Pi's ISP IP may have changed)"
-else ok "Exiting via Pi ($pub_ip)"; fi
+elif [[ $pub_ip == "$EXPECTED_EXIT_IP" ]]; then fail "Server traffic is going through the Pi again (TV-only rules 5259-5263 missing? see README 4.3)"
+elif [[ $pub_ip != "$HOME_WAN_IP" ]]; then warn "Server's public IP is $pub_ip, expected home $HOME_WAN_IP (home ISP IP may have changed)"
+else ok "Server exits via home ($pub_ip)"; fi
+tv_ip=$(curl -4 -s -m 10 https://ifconfig.me/ip || true)
+if   [[ -z $tv_ip ]]; then warn "TV path through the Pi has no internet (ifconfig.me check failed)"
+elif [[ $tv_ip == "$HOME_WAN_IP" ]]; then warn "TV path check shows the home IP (rule 5259 missing, or ifconfig.me changed IP)"
+elif [[ $tv_ip != "$EXPECTED_EXIT_IP" ]]; then warn "TV path exits as $tv_ip, expected $EXPECTED_EXIT_IP (Pi's ISP IP may have changed)"
+else ok "TV path exits via Pi ($tv_ip)"; fi
 
 # DuckDNS name must point at the HOME public IP (what friends connect to), not the Pi.
 lan_ip=$(ip -4 -o addr show dev "$LAN_IF" | awk '{split($4,a,"/"); print a[1]; exit}')
@@ -225,7 +232,7 @@ up_pull=$(grep -oP '^PULL FAILED \K[^: ]+' <<<"$up_log" | sort -u | paste -sd, -
 host=$(hostname)
 n_fail=${#FAILS[@]}; n_warn=${#WARNS[@]}
 stats="Disk ${disk_pct}% · RAM $(awk "BEGIN{printf \"%.1f\", $mem_avail_mb/1024}")G free · CPU ${cpu_temp}°C · load ${load15}
-Exit: ${pub_ip:-?} · Home: ${home_ip:-?} · ${running:-?}/${total:-?} containers · Kuma ${kuma_total:-?} monitors
+Server: ${pub_ip:-?} · TV via Pi: ${tv_ip:-?} · Home: ${home_ip:-?} · ${running:-?}/${total:-?} containers · Kuma ${kuma_total:-?} monitors
 Uptime ${uptime_h} · ${updates} package updates available${up_done:+ · updated: $up_done}
 MC backup: ${mcb_age_h:-?}h ago · ${mcb_sum:-no data}
 Server backup: ${srvb_age_h:-?}h ago · ${srvb_sum:-no data} · Storage ${st_pct:-?}% (${st_free:-?} free)"
@@ -235,8 +242,9 @@ plural() { (( $1 == 1 )) && echo "$1 $2" || echo "$1 ${2}s"; }
 if (( up_s >= 86400 )); then up_human=$(plural $(( up_s / 86400 )) day); else up_human=$(plural $(( up_s / 3600 )) hour); fi
 cpu_busy=$(awk "BEGIN{printf \"%d\", $load15 / $(nproc) * 100}")
 if   [[ -z $pub_ip ]];                    then net="❌ offline"
-elif [[ $pub_ip == "$EXPECTED_EXIT_IP" ]]; then net="online, going through the Pi"
-else                                           net="online, but NOT through the Pi"; fi
+else                                           net="online"; fi
+if   [[ ${tv_ip:-} == "$EXPECTED_EXIT_IP" ]]; then net+=", TV through the Pi"
+else                                           net+=", TV path through the Pi NOT working"; fi
 if   [[ -n $dd_ip && $dd_ip == "${home_ip:-}" ]]; then net+=", Minecraft address correct"
 else net+=", Minecraft address needs checking"; fi
 kuma_down_n=$(awk -F, 'NF {print NF}' <<<"${kuma_down:-}"); kuma_up=$(( ${kuma_total:-0} - ${kuma_down_n:-0} ))
