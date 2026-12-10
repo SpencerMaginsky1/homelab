@@ -20,6 +20,9 @@ Serves:
   /api/console/log          the Minecraft log from a byte position (needs the console password)
   POST /api/console/login | logout | command   (command goes to the console bridge on the host)
   POST /api/lights          {"id": "<plug id>" | "all", "on": true|false}   switch a light (state is in /api/summary)
+  GET  /api/lights          the plugs and their state
+  The Wattson voice assistant (~/repos/voice-assistant) calls these two with "Authorization: Bearer <VOICE_TOKEN>"
+  (VOICE_TOKEN in .env). That token opens /api/lights only, never the rest of the API.
   /ping                    200 while the web server is up (Docker healthcheck)
 Lock screen: every /api/ route except /api/auth/* needs the dashboard password (DASHBOARD_PASSWORD_HASH in
 .env, set with set-password.sh). A session ends after LOCK_IDLE_MINUTES with no keyboard/mouse/touch activity;
@@ -70,6 +73,7 @@ CONSOLE_PASSWORD_HASH = os.environ.get("CONSOLE_PASSWORD_HASH", "").strip()   # 
 CONSOLE_PASSWORD = "" if CONSOLE_PASSWORD_HASH else os.environ.get("CONSOLE_PASSWORD", "")   # old plain-text setting
 DASHBOARD_PASSWORD_HASH = os.environ.get("DASHBOARD_PASSWORD_HASH", "").strip()   # scrypt:n:r:p:salt:hash (hex)
 TERMINAL_PASSWORD_HASH = os.environ.get("TERMINAL_PASSWORD_HASH", "").strip()
+VOICE_TOKEN = os.environ.get("VOICE_TOKEN", "").strip()   # lights-only key for the Wattson voice assistant
 TERM_SOCK = os.environ.get("TERM_SOCK", "/run/mc-console/term.sock")
 LOCK_IDLE_MINUTES = max(1, int(os.environ.get("LOCK_IDLE_MINUTES", "10")))
 KASA_HOSTS = [h.strip() for h in os.environ.get("KASA_HOSTS", "").split(",") if h.strip()]
@@ -1470,6 +1474,11 @@ class Handler(BaseHTTPRequestHandler):
     def dash_ok(self, touch=False):
         return dash_authed(self.cookie("dashsess"), touch)
 
+    def voice_ok(self):
+        """The voice assistant's bearer token; good for /api/lights only."""
+        got = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        return bool(VOICE_TOKEN and got) and hmac.compare_digest(got.encode(), VOICE_TOKEN.encode())
+
     def locked(self):
         return self.send(401, {"error": "The dashboard is locked.", "locked": True})
 
@@ -1599,6 +1608,8 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/auth/status":
                 return self.send(200, {"authed": self.dash_ok(), "configured": bool(DASHBOARD_PASSWORD_HASH),
                                        "idle_minutes": LOCK_IDLE_MINUTES})
+            if p == "/api/lights" and (self.voice_ok() or self.dash_ok()):
+                return self.send(200, {"lights": lights()})
             if p.startswith("/api/") and not self.dash_ok():
                 return self.locked()
             if p == "/api/summary":
@@ -1658,7 +1669,7 @@ class Handler(BaseHTTPRequestHandler):
                 _dash_sessions.pop(self.cookie("dashsess"), None)
                 _term_unlocked.discard(self.cookie("dashsess"))
             return self.send(200, {"ok": True}, headers={"Set-Cookie": dash_cookie.format("", 0)})
-        if not self.dash_ok(touch=(p == "/api/auth/active")):
+        if not (self.dash_ok(touch=(p == "/api/auth/active")) or (p == "/api/lights" and self.voice_ok())):
             return self.locked()
         if p == "/api/auth/active":
             return self.send(200, {"ok": True})
