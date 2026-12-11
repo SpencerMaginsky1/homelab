@@ -381,6 +381,32 @@ a.ev:hover strong { color: var(--accent); }
 }
 .login input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .form-error { color: var(--bad); font-size: 13px; margin: 0; }
+/* Wattson tab (#wattson): pulled-up files, timers, schedules, recent conversation */
+.wa-grid { align-items: start; }
+.span-8 { grid-column: span 8; } .span-4 { grid-column: span 4; }
+@media (max-width: 1000px) { .span-8, .span-4 { grid-column: 1 / -1; } }
+.wa-file h2 { font-family: var(--font-data); font-weight: 500; font-size: 15px; overflow-wrap: anywhere; }
+.code { background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; overflow: auto; margin-top: 10px;
+        max-height: max(320px, calc(100vh - 250px)); font-family: var(--font-data); font-size: 12.5px; line-height: 1.55; }
+.code .cl { display: flex; white-space: pre; min-width: fit-content; }
+.code .ln { position: sticky; left: 0; flex: none; width: 4.4em; padding-right: 12px; text-align: right; color: var(--faint);
+            background: var(--sunk); user-select: none; }
+.code .cx { padding-right: 16px; }
+.code .cl.hit, .code .cl.hit .ln { background: var(--accent-soft); }
+.code .cl.hit .ln { color: var(--accent); font-weight: 600; }
+.hl-k { color: var(--s2); } .hl-s { color: var(--s3); } .hl-c { color: var(--faint); font-style: italic; } .hl-n { color: var(--warn); }
+.wa-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.wa-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; min-width: 0; }
+.wa-list li:first-child { border-top: 0; }
+.wa-list .num { color: var(--muted); white-space: nowrap; font-size: 12px; }
+.wa-list a:hover { color: var(--accent); }
+.wa-list li[aria-current="true"] a { color: var(--accent); font-weight: 600; }
+.wa-chat li { display: block; }
+.wa-chat .said { color: var(--muted); margin-top: 2px; }
+.wa-chat time { float: right; color: var(--faint); font-size: 11.5px; margin-left: 8px; }
+.wa-home .row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 4px 0; min-width: 0; }
+.wa-home .row a { font-family: var(--font-data); font-size: 12.5px; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .code { font-size: 11.5px; max-height: calc(100vh - 230px); } .code .ln { width: 3.6em; padding-right: 8px; } }
 /* terminal page (xterm.js, loaded only on #terminal) */
 .shterm { background: var(--term-bg); border-radius: 8px; padding: 8px 4px 8px 10px; height: max(360px, calc(100vh - 330px)); min-height: 0; }
 .shterm .xterm { height: 100%; }
@@ -704,7 +730,7 @@ a.rainrow:hover strong { color: var(--accent); }
 @media (max-width: 700px) {
   body { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
   .tabbar {
-    display: grid; grid-template-columns: repeat(7, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    display: grid; grid-template-columns: repeat(8, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
     background: var(--surface); border-top: 1px solid var(--line);
     padding: 6px max(8px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
   }
@@ -850,6 +876,11 @@ a.rainrow:hover strong { color: var(--accent); }
           <div class="mc" id="mc"></div>
           <div class="panel-head"><span></span><a class="meta go" href="#minecraft">Console and details →</a></div>
         </section>
+        <section class="panel" id="wa-panel">
+          <div class="panel-head"><h2>Wattson</h2><span class="meta" id="wa-state"></span></div>
+          <div class="wa-home" id="wa-home"><p class="empty">Loading…</p></div>
+          <div class="panel-head"><span></span><a class="meta go" href="#wattson">Open Wattson →</a></div>
+        </section>
         <section class="panel" id="term-panel">
           <div class="panel-head"><h2>Terminal</h2><span class="meta" id="term-state"></span></div>
           <div class="term-home" id="term-home"><p class="note">A shell on Spencer-Server, starting in <code>~/Desktop/Claude</code>.</p></div>
@@ -872,6 +903,7 @@ a.rainrow:hover strong { color: var(--accent); }
 
 <nav class="tabbar" aria-label="Sections">
   <a href="#" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+  <a href="#wattson" data-tab="wattson"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>Wattson</a>
   <a href="#server-spencer-server" data-tab="server" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Servers</a>
   <a href="#weather" data-tab="weather"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2.5V4M2.5 8H4M4.1 4.1l1 1M11.9 4.1l-1 1"/><path d="M5.2 10.6A3.5 3.5 0 1 1 11.4 7.5"/><path d="M9 20h8a3.5 3.5 0 0 0 .5-6.96A5 5 0 0 0 8.4 13.6 3.2 3.2 0 0 0 9 20z"/></svg>Weather</a>
   <a href="#trains" data-tab="trains"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M9 21l2-4M15 21l-2-4M9 14h.01M15 14h.01"/></svg>Trains</a>
@@ -2559,7 +2591,7 @@ function drawCharts() {
 async function loadDetail(quiet) {
   const cur = current;
   if (!cur) return;
-  const path = cur.type === "trains" ? trPath() : ["activity", "minecraft", "weather", "terminal"].includes(cur.type) ? `/api/${cur.type}` : cur.type === "weatherday" ? "/api/weather"
+  const path = cur.type === "trains" ? trPath() : cur.type === "wattson" ? `/api/wattson${cur.key ? `?id=${cur.key}` : ""}` : ["activity", "minecraft", "weather", "terminal"].includes(cur.type) ? `/api/${cur.type}` : cur.type === "weatherday" ? "/api/weather"
     : `/api/${cur.type}/${cur.key}?range=${range}`;
   if (!quiet) { $("view-detail").innerHTML = `${crumb}<p class="loading">Loading…</p>`; detailSig = ""; }
   try {
@@ -2578,6 +2610,7 @@ async function loadDetail(quiet) {
     else if (cur.type === "weatherday") renderWeatherDay(data, cur.key);
     else if (cur.type === "terminal") renderTerminal(data);
     else if (cur.type === "trains") renderTrains(data, quiet);
+    else if (cur.type === "wattson") renderWattson(data, quiet);
     else renderActivity(data);
     if (open.length) document.querySelectorAll("#view-detail .ev details").forEach((d) => { if (open.includes(d.closest(".ev").textContent.slice(0, 80))) d.open = true; });
     drawCharts();
@@ -2602,18 +2635,154 @@ async function refreshSummary() {
   api("/api/terminal").then(renderTermPanel).catch(() => {});
 }
 
+/* ---------- Wattson tab ----------
+   Wattson (the voice assistant) sends what it pulls up and what it knows (timers, schedules, recent talk).
+   The page asks /api/wattson/version every few seconds; when something new is pulled up, it jumps to #wattson. */
+const WA = { version: null, itemId: null, tick: null };
+const waAgo = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
+const waLeft = (due) => { const s = Math.round(due - Date.now() / 1000); if (s <= 0) return "now";
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`; };
+const waClock = (t) => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+
+// A small highlighter: comments, strings, numbers and keywords; enough to read code on a phone.
+const HL_KW = {
+  python: "and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield self",
+  js: "async await break case catch class const continue default delete do else export extends false finally for function if import in instanceof let new null of return super switch this throw true try typeof undefined var void while yield",
+  shell: "if then else elif fi for while do done case esac in function return exit local export set echo cd sudo",
+  yaml: "true false null yes no", json: "true false null", toml: "true false", ini: "true false yes no",
+  c: "auto break case char class const continue default do double else enum extern float for if int long namespace new private protected public return short sizeof static struct switch this typedef union unsigned using virtual void volatile while",
+  html: "", css: "", dockerfile: "FROM RUN COPY ADD WORKDIR USER EXPOSE CMD ENTRYPOINT ENV ARG LABEL VOLUME",
+};
+function hlTokens(code, lang) {
+  if (!(lang in HL_KW)) return [["", code]];
+  const hash = ["python", "shell", "yaml", "toml", "ini", "dockerfile"].includes(lang), slash = ["js", "c", "css"].includes(lang);
+  const kw = new Set(HL_KW[lang].split(" ").filter(Boolean));
+  const re = new RegExp([
+    lang === "python" ? String.raw`"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)` : null,
+    slash ? String.raw`/\*[\s\S]*?(?:\*/|$)|//[^\n]*` : null,
+    lang === "html" ? String.raw`<!--[\s\S]*?(?:-->|$)` : null,
+    hash ? String.raw`#[^\n]*` : null,
+    String.raw`"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?`,
+    lang === "js" ? "`(?:\\\\.|[^`\\\\])*`?" : null,
+    String.raw`\b\d[\d_.]*(?:e[+-]?\d+)?\b`, String.raw`[A-Za-z_]\w*`,
+  ].filter(Boolean).join("|"), "g");
+  const out = []; let last = 0, m;
+  while ((m = re.exec(code))) {
+    const t = m[0];
+    if (m.index > last) out.push(["", code.slice(last, m.index)]);
+    const cls = t.startsWith("//") || t.startsWith("/*") || t.startsWith("<!--") || (hash && t[0] === "#") ? "c"
+      : /^["'`]/.test(t) ? "s" : /^\d/.test(t) ? "n" : kw.has(t) ? "k" : "";
+    out.push([cls, t]);
+    last = m.index + t.length;
+  }
+  if (last < code.length) out.push(["", code.slice(last)]);
+  return out;
+}
+// Highlight the whole file at once (strings and comments can span lines), then cut it into lines.
+function hlLines(text, lang) {
+  const lines = [""];
+  for (const [cls, t] of hlTokens(text, lang)) {
+    t.split("\n").forEach((p, i) => {
+      if (i) lines.push("");
+      if (p) lines[lines.length - 1] += cls ? `<span class="hl-${cls}">${esc(p)}</span>` : esc(p);
+    });
+  }
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+function waViewer(it) {
+  if (!it) return `<section class="panel span-8 wa-file"><div class="panel-head"><h2>Nothing pulled up yet</h2></div>
+    <p class="note">Say “hey Wattson, pull up wattson dot py” (or any file in a project in ~/repos). It shows here and, when VS Code is connected, in VS Code too.</p></section>`;
+  const lines = it.binary ? [] : hlLines(it.text, it.lang);
+  const body = it.binary ? `<p class="empty">This is a binary file, so there's nothing to read here.</p>`
+    : `<div class="code" id="wa-code">${lines.map((l, i) => `<div class="cl${it.line === i + 1 ? " hit" : ""}" id="L${i + 1}"><span class="ln">${i + 1}</span><span class="cx">${l || " "}</span></div>`).join("")}</div>`;
+  return `<section class="panel span-8 wa-file">
+    <div class="panel-head"><h2>${esc(it.name)}</h2><span class="meta">${esc(it.project_name || it.project)} · ${esc(it.path)}${it.line ? ` · line ${it.line}` : ""}</span></div>
+    <p class="note">${it.lines != null ? `${it.lines.toLocaleString()} lines · ` : ""}${it.bytes != null ? `${(it.bytes / 1024).toFixed(1)} KB · ` : ""}pulled up ${esc(waAgo(it.at))}${it.truncated ? " · cut off at 600 KB (VS Code has the whole file)" : ""}</p>
+    ${body}</section>`;
+}
+
+function waSide(d) {
+  const st = d.state || {}, now = Date.now() / 1000;
+  const timers = (st.timers || []).filter((t) => t.due > now - 60);
+  const kindName = { timer: "timer", reminder: "reminder", lights: "lights" };
+  const tl = timers.length ? `<ul class="wa-list">${timers.map((t) => `<li><span>${esc(t.text.replace(/^(the|a) /, ""))}<span class="note"> · ${esc(kindName[t.kind] || t.kind)}</span></span>
+      <span class="num" data-due="${t.due}">${t.due - now < 3 * 3600 ? waLeft(t.due) : esc(waClock(t.due))}</span></li>`).join("")}</ul>`
+    : `<p class="empty">None running. “Hey Wattson, set a timer for 10 minutes.”</p>`;
+  const sc = (st.schedules || []).length ? `<ul class="wa-list">${st.schedules.map((s) => `<li><span>${esc(s.text)}</span>
+      <span class="num">${s.next ? esc(waClock(s.next)) : ""}</span></li>`).join("")}</ul>` : `<p class="empty">No light schedules.</p>`;
+  const recent = (st.recent || []).slice(-8).reverse();
+  const rc = recent.length ? `<ul class="wa-list wa-chat">${recent.map((r) => `<li><time>${esc(waAgo(r.at))}</time>“${esc(r.heard)}”<div class="said">${esc(r.said)}</div></li>`).join("")}</ul>`
+    : `<p class="empty">Nothing said since Wattson started.</p>`;
+  const cur = d.item ? d.item.id : null;
+  const hist = d.history.length > 1 ? `<section class="panel"><div class="panel-head"><h3>Pulled up earlier</h3><span class="meta num">${d.history.length}</span></div>
+    <ul class="wa-list">${d.history.map((h) => `<li${h.id === cur ? ' aria-current="true"' : ""}><a href="#wattson-${esc(h.id)}">${esc(h.name)}</a><span class="num">${esc(h.project_name || h.project)} · ${esc(waAgo(h.at))}</span></li>`).join("")}</ul></section>` : "";
+  return `<section class="panel"><div class="panel-head"><h3>Timers and reminders</h3></div>${tl}</section>
+    <section class="panel"><div class="panel-head"><h3>Light schedules</h3></div>${sc}</section>
+    <section class="panel"><div class="panel-head"><h3>Recent</h3></div>${rc}</section>${hist}`;
+}
+
+function renderWattson(d, quiet) {
+  const st = d.state, live = st && Date.now() / 1000 - st.at < 90;
+  const pill = live ? `<span class="health ok"><span class="dot"></span>listening</span>` : `<span class="health bad"><span class="dot"></span>not connected</span>`;
+  const itemId = d.item ? d.item.id : null;
+  if (quiet && WA.itemId === itemId && $("wa-side")) {   // same file: only the side panels change, so the scroll stays put
+    $("wa-side").innerHTML = waSide(d);
+    $("wa-pill").innerHTML = pill;
+    return;
+  }
+  WA.itemId = itemId;
+  $("view-detail").innerHTML = `${crumb}
+    <div class="dhead"><div><h2>Wattson <span id="wa-pill">${pill}</span></h2>
+      <div class="specs"><span>“Hey Wattson, pull up …”</span><span>timers, schedules and what was said</span></div></div></div>
+    <div class="grid wa-grid">${waViewer(d.item)}<div class="stack span-4" id="wa-side">${waSide(d)}</div></div>`;
+  const hit = d.item && d.item.line && document.getElementById(`L${d.item.line}`);
+  if (hit) { const box = $("wa-code"); box.scrollTop = hit.offsetTop - box.clientHeight / 3; }
+  clearInterval(WA.tick);
+  WA.tick = setInterval(() => {
+    if (!current || current.type !== "wattson") return clearInterval(WA.tick);
+    document.querySelectorAll("#wa-side [data-due]").forEach((el) => { const due = +el.dataset.due; if (due - Date.now() / 1000 < 3 * 3600) el.textContent = waLeft(due); });
+  }, 1000);
+}
+
+function renderWattsonHome(v) {
+  if (!$("wa-home")) return;
+  $("wa-state").innerHTML = v.connected ? `<span class="pill ok"><span class="dot"></span>listening</span>` : `<span class="pill bad"><span class="dot"></span>not connected</span>`;
+  const rows = [];
+  if (v.latest) rows.push(`<div class="row"><a href="#wattson">${esc(v.latest.name)}</a><span class="note">${esc(v.latest.project_name || v.latest.project)} · ${esc(waAgo(v.latest.at))}</span></div>`);
+  for (const t of v.next || []) rows.push(`<div class="row"><span>${esc(t.text.replace(/^(the|a) /, ""))}</span><span class="note num">${esc(t.due - Date.now() / 1000 < 3 * 3600 ? waLeft(t.due) : waClock(t.due))}</span></div>`);
+  $("wa-home").innerHTML = rows.length ? rows.join("") : `<p class="note">Say “hey Wattson, pull up …” to show a project file here.</p>`;
+}
+
+async function pollWattson() {
+  if (document.hidden || !lock.started) return;
+  try {
+    const v = await api("/api/wattson/version");
+    renderWattsonHome(v);
+    if (WA.version !== null && v.version !== WA.version && v.latest) {
+      if (current && current.type === "wattson" && !current.key) loadDetail(true);
+      else location.hash = "#wattson";   // something new was pulled up: show it
+    }
+    WA.version = v.version;
+  } catch { /* the offline banner comes from the summary */ }
+}
+
 function route() {
   const h = location.hash.slice(1);
   const m = h.match(/^(server|monitor|container|event)-([a-z0-9-]+)$/);
   const wd = h.match(/^weather-day-([0-4])$/);
-  current = ["activity", "minecraft", "weather", "terminal", "trains"].includes(h) ? { type: h } : wd ? { type: "weatherday", key: +wd[1] }
+  const wa = h.match(/^wattson-([0-9a-f]{8})$/);
+  current = ["activity", "minecraft", "weather", "terminal", "trains", "wattson"].includes(h) ? { type: h } : wd ? { type: "weatherday", key: +wd[1] }
+    : wa ? { type: "wattson", key: wa[1] }
     : m ? { type: m[1], key: m[2] } : null;
   detail = null;
   stopConsole();
   stopShell();
   stopTrMap();
   closeSheet();
-  const tab = !current ? "home" : current.type === "server" ? "server" : current.type === "minecraft" ? "minecraft" : current.type === "terminal" ? "terminal" : current.type === "trains" ? "trains"
+  const tab = !current ? "home" : current.type === "server" ? "server" : current.type === "minecraft" ? "minecraft" : current.type === "terminal" ? "terminal" : current.type === "trains" ? "trains" : current.type === "wattson" ? "wattson"
     : current.type === "weather" || current.type === "weatherday" ? "weather"
     : current.type === "activity" || current.type === "event" ? "activity" : "";
   document.querySelectorAll(".tabbar a").forEach((a) => { if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
@@ -2991,6 +3160,8 @@ function startDashboard() {
   route();
   refreshSummary();
   setInterval(() => { if (!document.hidden) refreshSummary(); }, 15_000);
+  pollWattson();
+  setInterval(pollWattson, 3_000);
   setInterval(() => { if (!document.hidden && current && current.type !== "activity" && current.type !== "terminal") loadDetail(true); }, 30_000);
   setInterval(() => { if (Date.now() - lock.lastInput > lock.idleMs) lockNow(true); }, 5_000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lock.lastInput > lock.idleMs) lockNow(true); });

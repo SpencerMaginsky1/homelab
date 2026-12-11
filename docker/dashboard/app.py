@@ -22,7 +22,13 @@ Serves:
   POST /api/lights          {"id": "<plug id>" | "all", "on": true|false}   switch a light (state is in /api/summary)
   GET  /api/lights          the plugs and their state
   The Wattson voice assistant (~/repos/voice-assistant) calls these two with "Authorization: Bearer <VOICE_TOKEN>"
-  (VOICE_TOKEN in .env). That token opens /api/lights only, never the rest of the API.
+  (VOICE_TOKEN in .env). That token opens /api/lights and the two Wattson posts below, never the rest of the API.
+Wattson tab (#wattson): what Wattson pulls up and what it knows. Kept in memory only; Wattson resends its state
+every 30 s, so a restart empties the tab only until then (pulled-up files are gone until pulled up again).
+  POST /api/wattson/show    (VOICE_TOKEN) a file to show: {kind: "file", project, path, name, lang, text, line, ...}
+  POST /api/wattson/state   (VOICE_TOKEN) {timers, schedules, recent}
+  GET  /api/wattson         the shown item (?id= one from the history), the history, the state
+  GET  /api/wattson/version {version, shown, latest, next}: polled by the page every few seconds
   /ping                    200 while the web server is up (Docker healthcheck)
 Lock screen: every /api/ route except /api/auth/* needs the dashboard password (DASHBOARD_PASSWORD_HASH in
 .env, set with set-password.sh). A session ends after LOCK_IDLE_MINUTES with no keyboard/mouse/touch activity;
@@ -1352,6 +1358,65 @@ def trains_proxy(path, query):
     return code, body
 
 
+# ------------------------------------------------------------------ Wattson tab
+WATTSON = {"version": 0, "items": [], "state": None}
+_wattson_lock = threading.Lock()
+WATTSON_KEEP = 20                 # pulled-up items kept (each up to ~600 KB of text)
+WATTSON_TEXT = 700_000
+
+
+def _clip(v, n):
+    return str(v)[:n] if v is not None else None
+
+
+def wattson_show(body):
+    if body.get("kind") != "file" or not isinstance(body.get("text", ""), str):
+        return {"error": "Only files can be shown so far."}
+    item = {"id": secrets.token_hex(4), "at": time.time(), "kind": "file",
+            "project": _clip(body.get("project"), 100), "project_name": _clip(body.get("project_name"), 100),
+            "path": _clip(body.get("path"), 500), "name": _clip(body.get("name"), 200), "lang": _clip(body.get("lang"), 20),
+            "text": body.get("text", "")[:WATTSON_TEXT], "binary": bool(body.get("binary")),
+            "truncated": bool(body.get("truncated")) or len(body.get("text", "")) > WATTSON_TEXT,
+            "bytes": body.get("bytes") if isinstance(body.get("bytes"), int) else None,
+            "lines": body.get("lines") if isinstance(body.get("lines"), int) else None,
+            "line": body.get("line") if isinstance(body.get("line"), int) and body["line"] > 0 else None}
+    with _wattson_lock:
+        WATTSON["items"] = [item] + WATTSON["items"][:WATTSON_KEEP - 1]
+        WATTSON["version"] += 1
+    log(f"wattson: showing {item['project']}/{item['path']}")
+    return {"ok": True, "id": item["id"]}
+
+
+def wattson_state(body):
+    keep = {k: body.get(k) for k in ("timers", "schedules", "recent") if isinstance(body.get(k), list)}
+    keep["at"] = time.time()
+    with _wattson_lock:
+        WATTSON["state"] = keep
+    return {"ok": True}
+
+
+def _meta(it):
+    return {k: it[k] for k in ("id", "at", "project", "project_name", "path", "name", "line")}
+
+
+def wattson_page(item_id=None):
+    with _wattson_lock:
+        items, state = list(WATTSON["items"]), WATTSON["state"]
+    cur = next((it for it in items if it["id"] == item_id), None) if item_id else (items[0] if items else None)
+    return {"version": WATTSON["version"], "item": cur, "history": [_meta(it) for it in items], "state": state,
+            "now": time.time()}
+
+
+def wattson_version():
+    with _wattson_lock:
+        items, state = WATTSON["items"], WATTSON["state"] or {}
+        latest = _meta(items[0]) if items else None
+    now = time.time()
+    nxt = sorted((t for t in state.get("timers") or [] if isinstance(t, dict) and (t.get("due") or 0) > now - 60),
+                 key=lambda t: t.get("due") or 0)[:2]
+    return {"version": WATTSON["version"], "latest": latest, "next": nxt, "connected": bool(state) and now - state.get("at", 0) < 90}
+
+
 def section(errors, name, fn, default=None):
     try:
         return fn()
@@ -1454,6 +1519,9 @@ STATIC = {"/favicon.svg": ("favicon.svg", "image/svg+xml"), "/favicon.ico": ("fa
           "/vendor/addon-fit.js": ("vendor/addon-fit.js", "text/javascript")}
 
 
+VOICE_POSTS = {"/api/lights", "/api/wattson/show", "/api/wattson/state"}   # all that VOICE_TOKEN may post to
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1475,7 +1543,7 @@ class Handler(BaseHTTPRequestHandler):
         return dash_authed(self.cookie("dashsess"), touch)
 
     def voice_ok(self):
-        """The voice assistant's bearer token; good for /api/lights only."""
+        """The voice assistant's bearer token; good for /api/lights and VOICE_POSTS only."""
         got = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
         return bool(VOICE_TOKEN and got) and hmac.compare_digest(got.encode(), VOICE_TOKEN.encode())
 
@@ -1620,6 +1688,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, forecast())
             if p in TRAIN_PATHS:
                 return self.send(*trains_proxy(p, u.query))
+            if p == "/api/wattson":
+                return self.send(200, wattson_page(urllib.parse.parse_qs(u.query).get("id", [None])[0]))
+            if p == "/api/wattson/version":
+                return self.send(200, wattson_version())
             if p == "/api/terminal":
                 return self.send(200, terminal_status(self.cookie("dashsess")))
             if p == "/api/terminal/ws":
@@ -1651,8 +1723,12 @@ class Handler(BaseHTTPRequestHandler):
         p = urllib.parse.urlparse(self.path).path
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             return self.send(415, {"error": "JSON only."})  # plain cross-site form posts can't set this
+        voice_post = p in VOICE_POSTS and self.voice_ok()
         try:
-            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}")
+            size = int(self.headers.get("Content-Length") or 0)
+            if voice_post and p == "/api/wattson/show" and size > 4 * WATTSON_TEXT:   # escaped text can be bigger
+                return self.send(413, {"error": "Too big."})
+            body = json.loads(self.rfile.read(min(size, 4 * WATTSON_TEXT if voice_post else 4096)) or b"{}")
         except ValueError:
             body = {}
         ip = self.client_address[0]
@@ -1669,8 +1745,13 @@ class Handler(BaseHTTPRequestHandler):
                 _dash_sessions.pop(self.cookie("dashsess"), None)
                 _term_unlocked.discard(self.cookie("dashsess"))
             return self.send(200, {"ok": True}, headers={"Set-Cookie": dash_cookie.format("", 0)})
-        if not (self.dash_ok(touch=(p == "/api/auth/active")) or (p == "/api/lights" and self.voice_ok())):
+        if not (self.dash_ok(touch=(p == "/api/auth/active")) or voice_post):
             return self.locked()
+        if p == "/api/wattson/show" and voice_post:
+            res = wattson_show(body)
+            return self.send(400 if "error" in res else 200, res)
+        if p == "/api/wattson/state" and voice_post:
+            return self.send(200, wattson_state(body))
         if p == "/api/auth/active":
             return self.send(200, {"ok": True})
         if p == "/api/terminal/login":
