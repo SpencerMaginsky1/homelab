@@ -33,6 +33,11 @@ every 30 s, so a restart empties the tab only until then (pulled-up files are go
   POST /api/wattson/state   (VOICE_TOKEN) {timers, schedules, recent}
   GET  /api/wattson         the shown item (?id= one from the history), the history, the state
   GET  /api/wattson/version {version, shown, latest, next}: polled by the page every few seconds
+  Talking to Wattson from the page (the phone's microphone, or typed):
+  POST /api/wattson/ask     {audio: base64 16 kHz mono int16} or {text}  -> {id}   (dashboard session)
+  GET  /api/wattson/reply/<id>   waits up to 25 s: {heard, said, audio (WAV, base64)} or {pending: true}
+  GET  /api/wattson/inbox   (VOICE_TOKEN) Wattson waits here up to 25 s for the next request
+  POST /api/wattson/reply   (VOICE_TOKEN) {id, heard, said, audio}
   /ping                    200 while the web server is up (Docker healthcheck)
 Lock screen: every /api/ route except /api/auth/* needs the dashboard password (DASHBOARD_PASSWORD_HASH in
 .env, set with set-password.sh). A session ends after LOCK_IDLE_MINUTES with no keyboard/mouse/touch activity;
@@ -1436,6 +1441,71 @@ def _wattson_add(item):
     return {"ok": True, "id": item["id"]}
 
 
+# talking to Wattson from the page: the page queues a request, Wattson (which only makes outgoing calls) collects
+# it with a long poll on /api/wattson/inbox, answers on /api/wattson/reply, and the page collects the answer
+_ask = {"queue": [], "replies": {}, "polled": 0.0}
+_ask_cv = threading.Condition()
+ASK_AUDIO = 2_000_000             # base64 characters: ~45 s of 16 kHz speech
+
+
+def wattson_ask(body):
+    audio, text = body.get("audio"), body.get("text")
+    if isinstance(audio, str) and audio and len(audio) <= ASK_AUDIO and re.fullmatch(r"[A-Za-z0-9+/=]+", audio):
+        req = {"audio": audio}
+    elif isinstance(text, str) and text.strip():
+        req = {"text": text.strip()[:500]}
+    else:
+        return {"error": "Say or type something."}
+    with _ask_cv:
+        if time.time() - _ask["polled"] > 60:
+            return {"error": "Wattson isn't connected to the dashboard right now."}
+        req["id"] = secrets.token_hex(6)
+        req["at"] = time.time()
+        _ask["queue"] = [q for q in _ask["queue"] if time.time() - q["at"] < 60][-4:] + [req]
+        _ask_cv.notify_all()
+    return {"ok": True, "id": req["id"]}
+
+
+def wattson_inbox():
+    end = time.time() + 25
+    with _ask_cv:
+        while True:
+            _ask["polled"] = time.time()
+            _ask["queue"] = [q for q in _ask["queue"] if time.time() - q["at"] < 60]
+            if _ask["queue"]:
+                return _ask["queue"].pop(0)
+            left = end - time.time()
+            if left <= 0:
+                return None
+            _ask_cv.wait(left)
+
+
+def wattson_reply_in(body):
+    rid = str(body.get("id", ""))
+    if not re.fullmatch(r"[0-9a-f]{12}", rid):
+        return {"error": "bad id"}
+    audio = body.get("audio") if isinstance(body.get("audio"), str) and len(body["audio"]) <= 4_000_000 else ""
+    with _ask_cv:
+        _ask["replies"] = {k: v for k, v in _ask["replies"].items() if time.time() - v["at"] < 300}
+        _ask["replies"][rid] = {"at": time.time(), "heard": _clip(body.get("heard"), 500) or "",
+                                "said": _clip(body.get("said"), 2000) or "", "audio": audio}
+        _ask_cv.notify_all()
+    return {"ok": True}
+
+
+def wattson_reply_out(rid):
+    end = time.time() + 25
+    with _ask_cv:
+        while True:
+            r = _ask["replies"].pop(rid, None)
+            if r:
+                return r
+            left = end - time.time()
+            if left <= 0:
+                return {"pending": True}
+            _ask_cv.wait(left)
+
+
 def wattson_asset_ok(aid):
     with _wattson_lock:
         return any(a["id"] == aid for it in WATTSON["items"] if it["kind"] == "photos" for a in it["assets"])
@@ -1463,7 +1533,7 @@ def wattson_page(item_id=None):
         items, state = list(WATTSON["items"]), WATTSON["state"]
     cur = next((it for it in items if it["id"] == item_id), None) if item_id else (items[0] if items else None)
     return {"version": WATTSON["version"], "item": cur, "history": [_meta(it) for it in items], "state": state,
-            "now": time.time()}
+            "now": time.time(), "https_url": HTTPS_URL}
 
 
 def wattson_version():
@@ -1578,7 +1648,7 @@ STATIC = {"/favicon.svg": ("favicon.svg", "image/svg+xml"), "/favicon.ico": ("fa
           "/vendor/addon-fit.js": ("vendor/addon-fit.js", "text/javascript")}
 
 
-VOICE_POSTS = {"/api/lights", "/api/wattson/show", "/api/wattson/state"}   # all that VOICE_TOKEN may post to
+VOICE_POSTS = {"/api/lights", "/api/wattson/show", "/api/wattson/state", "/api/wattson/reply"}   # all that VOICE_TOKEN may post to
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1767,6 +1837,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/auth/status":
                 return self.send(200, {"authed": self.dash_ok(), "configured": bool(DASHBOARD_PASSWORD_HASH),
                                        "idle_minutes": LOCK_IDLE_MINUTES})
+            if p == "/api/wattson/inbox" and self.voice_ok():
+                req = wattson_inbox()
+                return self.send(200, req) if req else self.send(204, b"", "text/plain")
             if p == "/api/lights" and (self.voice_ok() or self.dash_ok()):
                 return self.send(200, {"lights": lights()})
             if p.startswith("/api/") and not self.dash_ok():
@@ -1783,6 +1856,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, wattson_page(urllib.parse.parse_qs(u.query).get("id", [None])[0]))
             if p == "/api/wattson/version":
                 return self.send(200, wattson_version())
+            m = re.fullmatch(r"/api/wattson/reply/([0-9a-f]{12})", p)
+            if m:
+                return self.send(200, wattson_reply_out(m.group(1)))
             m = re.fullmatch(r"/api/wattson/(photo|video)/([0-9a-f-]{36})", p)
             if m:
                 return self.immich_pass(m.group(1), m.group(2), urllib.parse.parse_qs(u.query).get("size", ["thumbnail"])[0])
@@ -1820,7 +1896,8 @@ class Handler(BaseHTTPRequestHandler):
         voice_post = p in VOICE_POSTS and self.voice_ok()
         try:
             size = int(self.headers.get("Content-Length") or 0)
-            cap = WATTSON_IMAGE + 4 * WATTSON_TEXT if voice_post else 4096   # a picture + an SVG's escaped source
+            cap = (WATTSON_IMAGE + 4 * WATTSON_TEXT if voice_post   # a picture + an SVG's escaped source
+                   else ASK_AUDIO + 1000 if p == "/api/wattson/ask" and self.dash_ok() else 4096)
             if voice_post and size > cap:
                 return self.send(413, {"error": "Too big."})
             body = json.loads(self.rfile.read(min(size, cap)) or b"{}")
@@ -1847,6 +1924,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400 if "error" in res else 200, res)
         if p == "/api/wattson/state" and voice_post:
             return self.send(200, wattson_state(body))
+        if p == "/api/wattson/reply" and voice_post:
+            res = wattson_reply_in(body)
+            return self.send(400 if "error" in res else 200, res)
+        if p == "/api/wattson/ask":
+            res = wattson_ask(body)
+            if "error" not in res:
+                log(f"wattson: {'spoken' if body.get('audio') else 'typed'} request from {ip}")
+            return self.send(400 if "error" in res else 200, res)
         if p == "/api/auth/active":
             return self.send(200, {"ok": True})
         if p == "/api/terminal/login":

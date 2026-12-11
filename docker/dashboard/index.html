@@ -407,10 +407,6 @@ a.ev:hover strong { color: var(--accent); }
 .wa-home .row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 4px 0; min-width: 0; }
 .wa-home .row a { font-family: var(--font-data); font-size: 12.5px; overflow-wrap: anywhere; }
 @media (max-width: 700px) { .code { font-size: 11.5px; max-height: calc(100vh - 230px); } .code .ln { width: 3.6em; padding-right: 8px; } }
-.wa-pic { margin-top: 10px; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; justify-content: center; }
-.wa-pic img { max-width: 100%; max-height: max(320px, calc(100vh - 290px)); object-fit: contain; }
-.wa-pic.svg { background: #fff; }
-.wa-tools { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .wa-grid-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; margin-top: 10px; }
 .wa-grid-photos button { position: relative; padding: 0; border: 0; border-radius: 6px; overflow: hidden; aspect-ratio: 1; background: var(--sunk); cursor: pointer; }
 .wa-grid-photos img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -423,6 +419,27 @@ a.ev:hover strong { color: var(--accent); }
 .wa-box .bar a { color: #9ec0ff; }
 .wa-box .btn { background: #1b232c; color: #e4eaf0; border-color: #2c3742; }
 @media (max-width: 700px) { .wa-grid-photos { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); } }
+/* pictures: zoom (wheel, pinch, buttons) and drag to move; no frame around them */
+.wa-pic { position: relative; overflow: hidden; margin-top: 10px; border-radius: 8px; background: var(--sunk);
+          height: max(320px, calc(100vh - 300px)); touch-action: none; cursor: grab; user-select: none; }
+.wa-pic.dragging { cursor: grabbing; }
+.wa-pic img { position: absolute; left: 0; top: 0; max-width: none; max-height: none; transform-origin: 0 0; -webkit-user-drag: none; pointer-events: none; }
+.wa-pic:fullscreen { height: 100vh; border-radius: 0; }
+.wa-tools { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+.wa-tools .note { margin-left: auto; }
+.wa-box .media { position: relative; overflow: hidden; touch-action: none; }
+.wa-box .media.zoom img { position: absolute; left: 0; top: 0; max-width: none; max-height: none; transform-origin: 0 0; pointer-events: none; }
+/* talking to Wattson from the page */
+.wa-talk { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 14px; align-items: center; margin-bottom: 16px; }
+.wa-mic { width: 58px; height: 58px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; cursor: pointer; display: grid; place-items: center; grid-row: span 2; }
+.wa-mic svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.wa-mic.on { background: var(--bad); box-shadow: 0 0 0 calc(4px + var(--lvl, 0) * 14px) var(--bad-soft); transition: box-shadow .08s; }
+.wa-mic.busy { background: var(--muted); }
+.wa-talk form { display: flex; gap: 6px; min-width: 0; }
+.wa-talk input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
+.wa-talk .said { font-size: 13px; min-height: 1.4em; overflow-wrap: anywhere; }
+.wa-talk .said b { font-weight: 600; }
+@media (max-width: 700px) { .wa-pic { height: 62vh; } .wa-mic { width: 64px; height: 64px; } }
 /* terminal page (xterm.js, loaded only on #terminal) */
 .shterm { background: var(--term-bg); border-radius: 8px; padding: 8px 4px 8px 10px; height: max(360px, calc(100vh - 330px)); min-height: 0; }
 .shterm .xterm { height: 100%; }
@@ -2743,6 +2760,7 @@ function waSide(d) {
 }
 
 function renderWattson(d, quiet) {
+  TALK.https = d.https_url || "";
   const st = d.state, live = st && Date.now() / 1000 - st.at < 90;
   const pill = live ? `<span class="health ok"><span class="dot"></span>listening</span>` : `<span class="health bad"><span class="dot"></span>not connected</span>`;
   const itemId = d.item ? d.item.id : null;
@@ -2755,7 +2773,9 @@ function renderWattson(d, quiet) {
   $("view-detail").innerHTML = `${crumb}
     <div class="dhead"><div><h2>Wattson <span id="wa-pill">${pill}</span></h2>
       <div class="specs"><span>“Hey Wattson, pull up …”</span><span>timers, schedules and what was said</span></div></div></div>
+    ${talkHTML()}
     <div class="grid wa-grid">${waViewer(d.item)}<div class="stack span-4" id="wa-side">${waSide(d)}</div></div>`;
+  waZoomSetup();
   const hit = d.item && d.item.line && document.getElementById(`L${d.item.line}`);
   if (hit) { const box = $("wa-code"); box.scrollTop = hit.offsetTop - box.clientHeight / 3; }
   clearInterval(WA.tick);
@@ -2778,13 +2798,20 @@ function renderWattsonHome(v) {
 const waSize = (b) => (b == null ? "" : b < 1024 * 1024 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`);
 function waImage(it) {
   const svg = it.mime === "image/svg+xml";
-  const pic = it.data ? `<div class="wa-pic${svg ? " svg" : ""}" id="wa-pic"><img alt="${esc(it.name)}" src="data:${esc(it.mime)};base64,${it.data}"></div>`
+  const vb = svg && (it.text.match(/viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/) || []);
+  const size = vb && vb[1] ? ` width="${Math.round(+vb[1])}" height="${Math.round(+vb[2])}"` : "";
+  const pic = it.data ? `<div class="wa-pic" id="wa-pic"><img alt="${esc(it.name)}"${size} src="data:${esc(it.mime)};base64,${it.data}"></div>`
     : `<p class="empty">${it.too_big ? "This picture is too big for the dashboard; it's open in VS Code." : "Pull this up again to see it (only the newest few pictures are kept)."}</p>`;
   const src = svg && it.text ? `<div class="code" id="wa-code" hidden>${hlLines(it.text, "html").map((l, i) => `<div class="cl"><span class="ln">${i + 1}</span><span class="cx">${l || " "}</span></div>`).join("")}</div>` : "";
   return `<section class="panel span-8 wa-file">
     <div class="panel-head"><h2>${esc(it.name)}</h2><span class="meta">${esc(it.project_name || it.project)} · ${esc(it.path)}</span></div>
     <p class="note">${esc(waSize(it.bytes))} · pulled up ${esc(waAgo(it.at))}</p>
-    ${src ? `<div class="wa-tools"><button class="chip" type="button" id="wa-src" aria-pressed="false">Source</button></div>` : ""}
+    <div class="wa-tools">${it.data ? `<button class="chip" type="button" data-wa-zoom="0.67" aria-label="Zoom out">−</button>
+      <button class="chip" type="button" data-wa-zoom="1.5" aria-label="Zoom in">+</button>
+      <button class="chip" type="button" data-wa-zoom="fit">Fit</button>
+      <button class="chip" type="button" data-wa-zoom="full">Full screen</button>` : ""}
+      ${src ? `<button class="chip" type="button" id="wa-src" aria-pressed="false">Source</button>` : ""}
+      ${it.data ? `<span class="note">Scroll or pinch to zoom, drag to move, double-click to fit</span>` : ""}</div>
     ${pic}${src}</section>`;
 }
 const waWhen = (s) => { if (!s) return ""; const d = new Date(s); return isNaN(d) ? "" : d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }); };
@@ -2812,6 +2839,8 @@ function waOpen(i) {
     ${waBox.url ? `<a href="${esc(waBox.url.replace(/\/$/, ""))}/photos/${esc(a.id)}" target="_blank" rel="noopener">Open in Immich</a>` : ""}
     <button class="btn" type="button" id="wa-close">Close</button></div>`;
   box.hidden = false;
+  const m = box.querySelector(".media"), im = m.querySelector("img");
+  if (im) { m.classList.add("zoom"); zoomify(m, im); }
 }
 function waClose() { const b = $("wa-box"); if (b) { b.hidden = true; b.innerHTML = ""; } }
 document.addEventListener("click", (e) => {
@@ -2819,7 +2848,7 @@ document.addEventListener("click", (e) => {
   if (ph && detail && detail.item && detail.item.kind === "photos") { waBox.list = detail.item.assets; waBox.url = detail.item.immich_url; waOpen(+ph.dataset.waPhoto); return; }
   const st = e.target.closest("[data-wa-step]");
   if (st) { waOpen(waBox.i + +st.dataset.waStep); return; }
-  if (e.target.id === "wa-close" || e.target.id === "wa-box" || e.target.classList.contains("media")) { waClose(); return; }
+  if (e.target.id === "wa-close" || e.target.id === "wa-box") { waClose(); return; }
   if (e.target.id === "wa-src") {
     const on = e.target.getAttribute("aria-pressed") !== "true";
     e.target.setAttribute("aria-pressed", String(on)); e.target.textContent = on ? "Picture" : "Source";
@@ -2829,6 +2858,142 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   const b = $("wa-box"); if (!b || b.hidden) return;
   if (e.key === "Escape") waClose(); else if (e.key === "ArrowRight") waOpen(waBox.i + 1); else if (e.key === "ArrowLeft") waOpen(waBox.i - 1);
+});
+
+/* ---------- zoom and pan for pictures ----------
+   Mouse wheel or pinch zooms where you point, dragging moves it, double-click/double-tap toggles fit / close-up. */
+function zoomify(box, img) {
+  const z = { s: 1, x: 0, y: 0, fit: 1, w: 0, h: 0, zoomed: false };
+  const ptrs = new Map(); let pinch = null, lastTap = 0;
+  const apply = () => { img.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`; };
+  function fit() {
+    z.w = img.naturalWidth || +img.getAttribute("width") || box.clientWidth;
+    z.h = img.naturalHeight || +img.getAttribute("height") || box.clientHeight;
+    img.style.width = `${z.w}px`; img.style.height = `${z.h}px`;
+    z.fit = Math.min(box.clientWidth / z.w, box.clientHeight / z.h) || 1;
+    z.s = z.fit; z.x = (box.clientWidth - z.w * z.s) / 2; z.y = (box.clientHeight - z.h * z.s) / 2; z.zoomed = false; apply();
+  }
+  function zoomAt(f, cx, cy) {
+    const ns = Math.min(Math.max(z.s * f, z.fit * 0.5), z.fit * 25);
+    z.x = cx - (cx - z.x) * (ns / z.s); z.y = cy - (cy - z.y) * (ns / z.s); z.s = ns; z.zoomed = true; apply();
+  }
+  const local = (e) => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  box.addEventListener("wheel", (e) => { e.preventDefault(); const [x, y] = local(e); zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), x, y); }, { passive: false });
+  box.addEventListener("pointerdown", (e) => {
+    box.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, local(e)); box.classList.add("dragging");
+    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), s: z.s }; }
+    if (e.pointerType !== "mouse" && ptrs.size === 1) {   // double-tap
+      const now = Date.now(); if (now - lastTap < 300) { const [x, y] = local(e); if (z.zoomed) fit(); else zoomAt(2.5, x, y); } lastTap = now;
+    }
+  });
+  box.addEventListener("pointermove", (e) => {
+    if (!ptrs.has(e.pointerId)) return;
+    const prev = ptrs.get(e.pointerId), cur = local(e); ptrs.set(e.pointerId, cur);
+    if (ptrs.size === 2 && pinch) {
+      const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      zoomAt((pinch.s * d / pinch.d) / z.s, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    } else if (ptrs.size === 1) { z.x += cur[0] - prev[0]; z.y += cur[1] - prev[1]; z.zoomed = true; apply(); }
+  });
+  const up = (e) => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) box.classList.remove("dragging"); };
+  box.addEventListener("pointerup", up); box.addEventListener("pointercancel", up);
+  box.addEventListener("dblclick", (e) => { const [x, y] = local(e); if (z.zoomed) fit(); else zoomAt(2.5, x, y); });
+  if (img.complete) fit(); else img.addEventListener("load", fit, { once: true });
+  new ResizeObserver(() => { if (!z.zoomed) fit(); }).observe(box);
+  return { fit, zoom: (f) => zoomAt(f, box.clientWidth / 2, box.clientHeight / 2) };
+}
+let waZoom = null;
+function waZoomSetup() {
+  const box = $("wa-pic"); waZoom = null;
+  if (!box) return;
+  const img = box.querySelector("img");
+  waZoom = zoomify(box, img);
+}
+
+/* ---------- talking to Wattson from the page ----------
+   The microphone button records 16 kHz speech (stops by itself after a pause), the dashboard hands it to Wattson,
+   and the reply comes back as text plus Wattson's voice, played here. Needs https for the microphone. */
+const TALK = { state: "idle", heard: "", said: "", err: "", ctx: null, stream: null, node: null, chunks: [], t0: 0, spoke: 0, quiet: 0, player: null, https: "" };
+const MIC_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>`;
+const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+function talkHTML() {
+  const label = { idle: "Talk to Wattson", rec: "Listening… tap to stop", busy: "Thinking…" }[TALK.state];
+  const said = TALK.err ? `<span class="form-error">${esc(TALK.err)}</span>`
+    : TALK.said ? `${TALK.heard ? `<b>You:</b> “${esc(TALK.heard)}”<br>` : ""}<b>Wattson:</b> ${esc(TALK.said)}`
+    : `<span class="note">Tap the microphone and speak (no “hey Wattson” needed), or type.</span>`;
+  return `<section class="panel wa-talk" id="wa-talk">
+    <button class="wa-mic${TALK.state === "rec" ? " on" : TALK.state === "busy" ? " busy" : ""}" type="button" id="wa-mic" aria-label="${label}" title="${label}">${MIC_ICON}</button>
+    <form id="wa-type" autocomplete="off"><input id="wa-text" placeholder="Or type: turn on the desk lamp" aria-label="Type to Wattson"${TALK.state === "busy" ? " disabled" : ""}><button class="btn" type="submit"${TALK.state === "busy" ? " disabled" : ""}>Send</button></form>
+    <div class="said" id="wa-said">${said}</div></section>`;
+}
+const talkDraw = () => { const t = $("wa-talk"); if (t) t.outerHTML = talkHTML(); };
+function unlockAudio() { if (!TALK.player) TALK.player = new Audio(); TALK.player.src = SILENT_WAV; TALK.player.play().catch(() => {}); }
+
+async function micStart() {
+  TALK.err = "";
+  if (!window.isSecureContext || !navigator.mediaDevices) {
+    TALK.err = TALK.https ? `The microphone only works on the secure address: ${TALK.https}` : "The microphone only works over https.";
+    return talkDraw();
+  }
+  unlockAudio();   // phones only play sound started by a tap: start the player now, use it for the reply later
+  try {
+    TALK.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) { TALK.err = "The microphone wasn't allowed. Allow it for this site in the browser settings."; return talkDraw(); }
+  TALK.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = TALK.ctx.createMediaStreamSource(TALK.stream);
+  TALK.node = TALK.ctx.createScriptProcessor(4096, 1, 1);
+  TALK.chunks = []; TALK.t0 = Date.now(); TALK.spoke = 0; TALK.quiet = 0;
+  TALK.node.onaudioprocess = (e) => {
+    const d = e.inputBuffer.getChannelData(0); TALK.chunks.push(new Float32Array(d));
+    let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i] * d[i];
+    const rms = Math.sqrt(sum / (d.length / 4)), now = Date.now();
+    const mic = $("wa-mic"); if (mic) mic.style.setProperty("--lvl", Math.min(1, rms * 12).toFixed(2));
+    if (rms > 0.015) { TALK.spoke = TALK.spoke || now; TALK.quiet = now; }
+    if ((TALK.spoke && now - TALK.quiet > 1300) || now - TALK.t0 > 25000 || (!TALK.spoke && now - TALK.t0 > 8000)) micStop(true);
+  };
+  src.connect(TALK.node); TALK.node.connect(TALK.ctx.destination);
+  TALK.state = "rec"; TALK.said = ""; TALK.heard = ""; talkDraw();
+}
+function micStop(send) {
+  if (TALK.state !== "rec") return;
+  const rate = TALK.ctx.sampleRate, chunks = TALK.chunks;
+  try { TALK.node.disconnect(); TALK.stream.getTracks().forEach((t) => t.stop()); TALK.ctx.close(); } catch {}
+  TALK.state = "idle";
+  if (!send || !TALK.spoke) { if (send) TALK.err = "I didn't hear anything."; return talkDraw(); }
+  const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n); let o = 0;
+  for (const c of chunks) { all.set(c, o); o += c.length; }
+  const ratio = rate / 16000, out = new Int16Array(Math.floor(n / ratio));
+  for (let i = 0; i < out.length; i++) {   // average each 16 kHz step's samples (a simple low-pass)
+    const a = Math.floor(i * ratio), b = Math.min(n, Math.floor((i + 1) * ratio)); let s = 0;
+    for (let j = a; j < b; j++) s += all[j];
+    out[i] = Math.max(-1, Math.min(1, s / Math.max(1, b - a))) * 32767;
+  }
+  const bytes = new Uint8Array(out.buffer); let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  talkSend({ audio: btoa(bin) });
+}
+async function talkSend(body) {
+  TALK.state = "busy"; TALK.err = ""; talkDraw();
+  try {
+    const { id } = await postJSON("/api/wattson/ask", body);
+    let r = { pending: true };
+    for (let i = 0; i < 4 && r.pending; i++) r = await api(`/api/wattson/reply/${id}`);
+    if (r.pending) throw new Error("Wattson didn't answer in time.");
+    TALK.heard = r.heard; TALK.said = r.said;
+    if (r.audio) { if (!TALK.player) TALK.player = new Audio(); TALK.player.src = `data:audio/wav;base64,${r.audio}`; TALK.player.play().catch(() => {}); }
+  } catch (e) { TALK.err = e.message; }
+  TALK.state = "idle"; talkDraw();
+  pollWattson();   // a file or photos it pulled up show straight away
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("#wa-mic")) { if (TALK.state === "rec") micStop(true); else if (TALK.state === "idle") micStart(); return; }
+  const zb = e.target.closest("[data-wa-zoom]");
+  if (zb && waZoom) { const k = zb.dataset.waZoom; if (k === "fit") waZoom.fit(); else if (k === "full") { const b = $("wa-pic"); (b.requestFullscreen ? b.requestFullscreen() : Promise.reject()).catch(() => {}); } else waZoom.zoom(+k); }
+});
+document.addEventListener("submit", (e) => {
+  if (e.target.id !== "wa-type") return;
+  e.preventDefault();
+  const t = $("wa-text").value.trim(); if (!t || TALK.state !== "idle") return;
+  unlockAudio(); TALK.heard = ""; talkSend({ text: t });
 });
 
 async function pollWattson() {
