@@ -25,7 +25,11 @@ Serves:
   (VOICE_TOKEN in .env). That token opens /api/lights and the two Wattson posts below, never the rest of the API.
 Wattson tab (#wattson): what Wattson pulls up and what it knows. Kept in memory only; Wattson resends its state
 every 30 s, so a restart empties the tab only until then (pulled-up files are gone until pulled up again).
-  POST /api/wattson/show    (VOICE_TOKEN) a file to show: {kind: "file", project, path, name, lang, text, line, ...}
+  POST /api/wattson/show    (VOICE_TOKEN) something to show: {kind: "file", project, path, name, lang, text, line, ...},
+                            {kind: "image", mime, data (base64), text (an SVG's source)} or
+                            {kind: "photos", title, assets: [{id, type, taken, city, duration, ...}]} (Immich)
+  GET  /api/wattson/photo/<id>?size=thumbnail|preview   GET /api/wattson/video/<id>   Immich thumbnails and video,
+                            fetched with IMMICH_API_KEY, only for assets in something Wattson showed
   POST /api/wattson/state   (VOICE_TOKEN) {timers, schedules, recent}
   GET  /api/wattson         the shown item (?id= one from the history), the history, the state
   GET  /api/wattson/version {version, shown, latest, next}: polled by the page every few seconds
@@ -1363,6 +1367,12 @@ WATTSON = {"version": 0, "items": [], "state": None}
 _wattson_lock = threading.Lock()
 WATTSON_KEEP = 20                 # pulled-up items kept (each up to ~600 KB of text)
 WATTSON_TEXT = 700_000
+WATTSON_IMAGE = 6_000_000         # base64 characters (a ~4.5 MB picture)
+WATTSON_IMAGES_KEPT = 4           # older pictures drop their data (pull them up again to see them)
+IMMICH_URL = os.environ.get("IMMICH_URL", "").rstrip("/")
+IMMICH_API_KEY = os.environ.get("IMMICH_API_KEY", "").strip()
+IMAGE_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/bmp", "image/x-icon", "image/avif"}
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 def _clip(v, n):
@@ -1370,8 +1380,21 @@ def _clip(v, n):
 
 
 def wattson_show(body):
-    if body.get("kind") != "file" or not isinstance(body.get("text", ""), str):
-        return {"error": "Only files can be shown so far."}
+    kind = body.get("kind")
+    if kind == "photos":
+        return _wattson_add(_photos_item(body))
+    if kind == "image":
+        mime, data = body.get("mime"), body.get("data", "")
+        if mime not in IMAGE_MIMES or not isinstance(data, str) or len(data) > WATTSON_IMAGE or not re.fullmatch(r"[A-Za-z0-9+/=]*", data):
+            return {"error": "Not a picture I can show."}
+        item = {"id": secrets.token_hex(4), "at": time.time(), "kind": "image", "mime": mime, "data": data,
+                "text": str(body.get("text") or "")[:WATTSON_TEXT], "too_big": bool(body.get("too_big")),
+                "project": _clip(body.get("project"), 100), "project_name": _clip(body.get("project_name"), 100),
+                "path": _clip(body.get("path"), 500), "name": _clip(body.get("name"), 200), "line": None,
+                "bytes": body.get("bytes") if isinstance(body.get("bytes"), int) else None, "lang": "html"}
+        return _wattson_add(item)
+    if kind != "file" or not isinstance(body.get("text", ""), str):
+        return {"error": "I can show files, pictures and photos."}
     item = {"id": secrets.token_hex(4), "at": time.time(), "kind": "file",
             "project": _clip(body.get("project"), 100), "project_name": _clip(body.get("project_name"), 100),
             "path": _clip(body.get("path"), 500), "name": _clip(body.get("name"), 200), "lang": _clip(body.get("lang"), 20),
@@ -1380,11 +1403,47 @@ def wattson_show(body):
             "bytes": body.get("bytes") if isinstance(body.get("bytes"), int) else None,
             "lines": body.get("lines") if isinstance(body.get("lines"), int) else None,
             "line": body.get("line") if isinstance(body.get("line"), int) and body["line"] > 0 else None}
+    return _wattson_add(item)
+
+
+def _photos_item(body):
+    assets = []
+    for a in (body.get("assets") or [])[:200]:
+        if isinstance(a, dict) and isinstance(a.get("id"), str) and UUID.fullmatch(a["id"]):
+            assets.append({"id": a["id"], "type": "VIDEO" if a.get("type") == "VIDEO" else "IMAGE",
+                           "taken": _clip(a.get("taken"), 40), "city": _clip(a.get("city"), 80),
+                           "duration": _clip(a.get("duration"), 20), "favorite": bool(a.get("favorite"))})
+    title = _clip(body.get("title"), 200) or "Photos"
+    url = str(body.get("immich_url") or "")
+    return {"id": secrets.token_hex(4), "at": time.time(), "kind": "photos", "title": title, "name": title,
+            "project": "immich", "project_name": "Immich", "path": f"{len(assets)} items", "line": None,
+            "assets": assets, "smart": bool(body.get("smart")),
+            "immich_url": url if re.fullmatch(r"https?://[\w.:-]+/?", url) else ""}
+
+
+def _wattson_add(item):
     with _wattson_lock:
-        WATTSON["items"] = [item] + WATTSON["items"][:WATTSON_KEEP - 1]
+        items = [item] + WATTSON["items"][:WATTSON_KEEP - 1]
+        pics = 0
+        for it in items:   # keep memory small: only the newest few pictures keep their data
+            if it["kind"] == "image" and it.get("data"):
+                pics += 1
+                if pics > WATTSON_IMAGES_KEPT:
+                    it["data"], it["dropped"] = "", True
+        WATTSON["items"] = items
         WATTSON["version"] += 1
-    log(f"wattson: showing {item['project']}/{item['path']}")
+    log(f"wattson: showing {item['kind']} {item.get('project')}/{item.get('path')}")
     return {"ok": True, "id": item["id"]}
+
+
+def wattson_asset_ok(aid):
+    with _wattson_lock:
+        return any(a["id"] == aid for it in WATTSON["items"] if it["kind"] == "photos" for a in it["assets"])
+
+
+def immich_open(path, headers=None):
+    req = urllib.request.Request(IMMICH_URL + "/api" + path, headers={"x-api-key": IMMICH_API_KEY, **(headers or {})})
+    return urllib.request.urlopen(req, timeout=30)
 
 
 def wattson_state(body):
@@ -1396,7 +1455,7 @@ def wattson_state(body):
 
 
 def _meta(it):
-    return {k: it[k] for k in ("id", "at", "project", "project_name", "path", "name", "line")}
+    return {k: it.get(k) for k in ("id", "at", "kind", "project", "project_name", "path", "name", "line")}
 
 
 def wattson_page(item_id=None):
@@ -1646,6 +1705,38 @@ class Handler(BaseHTTPRequestHandler):
             br.close()
             log(f"terminal: closed from {ip}")
 
+    def immich_pass(self, kind, aid, size):
+        """A thumbnail/preview or a video (with Range, so it can seek) from Immich, for an asset Wattson showed."""
+        if not (IMMICH_URL and IMMICH_API_KEY):
+            return self.send(503, {"error": "Immich isn't set up on the dashboard (IMMICH_URL / IMMICH_API_KEY)."})
+        if not UUID.fullmatch(aid) or not wattson_asset_ok(aid):
+            return self.send(404, {"error": "Not something Wattson showed."})
+        path = (f"/assets/{aid}/thumbnail?size={'preview' if size == 'preview' else 'thumbnail'}" if kind == "photo"
+                else f"/assets/{aid}/video/playback")
+        rng = self.headers.get("Range")
+        try:
+            r = immich_open(path, {"Range": rng} if rng and kind == "video" else None)
+        except urllib.error.HTTPError as e:
+            return self.send(502 if e.code >= 500 else e.code, {"error": f"Immich said {e.code}"})
+        except (urllib.error.URLError, OSError) as e:
+            return self.send(502, {"error": f"Immich isn't answering: {e}"})
+        with r:
+            self.send_response(r.status)
+            for h in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                if r.headers.get(h):
+                    self.send_header(h, r.headers[h])
+            self.send_header("Cache-Control", "private, max-age=3600")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            try:
+                while True:
+                    chunk = r.read(64 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass   # the browser stopped (seeking, closed the video)
+
     def send(self, code, body, ctype="application/json", headers=None):
         data = body if isinstance(body, bytes) else (json.dumps(body, ensure_ascii=False) if ctype == "application/json" else body).encode()
         self.send_response(code)
@@ -1692,6 +1783,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, wattson_page(urllib.parse.parse_qs(u.query).get("id", [None])[0]))
             if p == "/api/wattson/version":
                 return self.send(200, wattson_version())
+            m = re.fullmatch(r"/api/wattson/(photo|video)/([0-9a-f-]{36})", p)
+            if m:
+                return self.immich_pass(m.group(1), m.group(2), urllib.parse.parse_qs(u.query).get("size", ["thumbnail"])[0])
             if p == "/api/terminal":
                 return self.send(200, terminal_status(self.cookie("dashsess")))
             if p == "/api/terminal/ws":
@@ -1726,9 +1820,10 @@ class Handler(BaseHTTPRequestHandler):
         voice_post = p in VOICE_POSTS and self.voice_ok()
         try:
             size = int(self.headers.get("Content-Length") or 0)
-            if voice_post and p == "/api/wattson/show" and size > 4 * WATTSON_TEXT:   # escaped text can be bigger
+            cap = WATTSON_IMAGE + 4 * WATTSON_TEXT if voice_post else 4096   # a picture + an SVG's escaped source
+            if voice_post and size > cap:
                 return self.send(413, {"error": "Too big."})
-            body = json.loads(self.rfile.read(min(size, 4 * WATTSON_TEXT if voice_post else 4096)) or b"{}")
+            body = json.loads(self.rfile.read(min(size, cap)) or b"{}")
         except ValueError:
             body = {}
         ip = self.client_address[0]

@@ -407,6 +407,22 @@ a.ev:hover strong { color: var(--accent); }
 .wa-home .row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 4px 0; min-width: 0; }
 .wa-home .row a { font-family: var(--font-data); font-size: 12.5px; overflow-wrap: anywhere; }
 @media (max-width: 700px) { .code { font-size: 11.5px; max-height: calc(100vh - 230px); } .code .ln { width: 3.6em; padding-right: 8px; } }
+.wa-pic { margin-top: 10px; background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; justify-content: center; }
+.wa-pic img { max-width: 100%; max-height: max(320px, calc(100vh - 290px)); object-fit: contain; }
+.wa-pic.svg { background: #fff; }
+.wa-tools { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.wa-grid-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; margin-top: 10px; }
+.wa-grid-photos button { position: relative; padding: 0; border: 0; border-radius: 6px; overflow: hidden; aspect-ratio: 1; background: var(--sunk); cursor: pointer; }
+.wa-grid-photos img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wa-grid-photos .badge { position: absolute; right: 5px; bottom: 5px; background: rgba(0,0,0,.65); color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 999px; font-family: var(--font-data); }
+.wa-box { position: fixed; inset: 0; z-index: 50; background: rgba(5,8,12,.92); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
+.wa-box[hidden] { display: none; }
+.wa-box .media { flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
+.wa-box img, .wa-box video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; }
+.wa-box .bar { display: flex; gap: 8px; align-items: center; color: #dfe6ee; font-size: 13px; padding-top: 10px; flex-wrap: wrap; justify-content: center; }
+.wa-box .bar a { color: #9ec0ff; }
+.wa-box .btn { background: #1b232c; color: #e4eaf0; border-color: #2c3742; }
+@media (max-width: 700px) { .wa-grid-photos { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); } }
 /* terminal page (xterm.js, loaded only on #terminal) */
 .shterm { background: var(--term-bg); border-radius: 8px; padding: 8px 4px 8px 10px; height: max(360px, calc(100vh - 330px)); min-height: 0; }
 .shterm .xterm { height: 100%; }
@@ -2693,8 +2709,10 @@ function hlLines(text, lang) {
 }
 
 function waViewer(it) {
+  if (it && it.kind === "image") return waImage(it);
+  if (it && it.kind === "photos") return waPhotos(it);
   if (!it) return `<section class="panel span-8 wa-file"><div class="panel-head"><h2>Nothing pulled up yet</h2></div>
-    <p class="note">Say “hey Wattson, pull up wattson dot py” (or any file in a project in ~/repos). It shows here and, when VS Code is connected, in VS Code too.</p></section>`;
+    <p class="note">Say “hey Wattson, pull up wattson dot py” (any project file), “pull up the network diagram”, or “show me my latest photos”. Files also open in VS Code when it's connected.</p></section>`;
   const lines = it.binary ? [] : hlLines(it.text, it.lang);
   const body = it.binary ? `<p class="empty">This is a binary file, so there's nothing to read here.</p>`
     : `<div class="code" id="wa-code">${lines.map((l, i) => `<div class="cl${it.line === i + 1 ? " hit" : ""}" id="L${i + 1}"><span class="ln">${i + 1}</span><span class="cx">${l || " "}</span></div>`).join("")}</div>`;
@@ -2718,7 +2736,7 @@ function waSide(d) {
     : `<p class="empty">Nothing said since Wattson started.</p>`;
   const cur = d.item ? d.item.id : null;
   const hist = d.history.length > 1 ? `<section class="panel"><div class="panel-head"><h3>Pulled up earlier</h3><span class="meta num">${d.history.length}</span></div>
-    <ul class="wa-list">${d.history.map((h) => `<li${h.id === cur ? ' aria-current="true"' : ""}><a href="#wattson-${esc(h.id)}">${esc(h.name)}</a><span class="num">${esc(h.project_name || h.project)} · ${esc(waAgo(h.at))}</span></li>`).join("")}</ul></section>` : "";
+    <ul class="wa-list">${d.history.map((h) => `<li${h.id === cur ? ' aria-current="true"' : ""}><a href="#wattson-${esc(h.id)}">${esc(h.name)}</a><span class="num">${esc(h.kind === "photos" ? h.path : h.project_name || h.project)} · ${esc(waAgo(h.at))}</span></li>`).join("")}</ul></section>` : "";
   return `<section class="panel"><div class="panel-head"><h3>Timers and reminders</h3></div>${tl}</section>
     <section class="panel"><div class="panel-head"><h3>Light schedules</h3></div>${sc}</section>
     <section class="panel"><div class="panel-head"><h3>Recent</h3></div>${rc}</section>${hist}`;
@@ -2756,6 +2774,63 @@ function renderWattsonHome(v) {
   $("wa-home").innerHTML = rows.length ? rows.join("") : `<p class="note">Say “hey Wattson, pull up …” to show a project file here.</p>`;
 }
 
+// Pictures (PNG, JPG, an SVG like the network diagram) and Immich photos, on the Wattson tab
+const waSize = (b) => (b == null ? "" : b < 1024 * 1024 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+function waImage(it) {
+  const svg = it.mime === "image/svg+xml";
+  const pic = it.data ? `<div class="wa-pic${svg ? " svg" : ""}" id="wa-pic"><img alt="${esc(it.name)}" src="data:${esc(it.mime)};base64,${it.data}"></div>`
+    : `<p class="empty">${it.too_big ? "This picture is too big for the dashboard; it's open in VS Code." : "Pull this up again to see it (only the newest few pictures are kept)."}</p>`;
+  const src = svg && it.text ? `<div class="code" id="wa-code" hidden>${hlLines(it.text, "html").map((l, i) => `<div class="cl"><span class="ln">${i + 1}</span><span class="cx">${l || " "}</span></div>`).join("")}</div>` : "";
+  return `<section class="panel span-8 wa-file">
+    <div class="panel-head"><h2>${esc(it.name)}</h2><span class="meta">${esc(it.project_name || it.project)} · ${esc(it.path)}</span></div>
+    <p class="note">${esc(waSize(it.bytes))} · pulled up ${esc(waAgo(it.at))}</p>
+    ${src ? `<div class="wa-tools"><button class="chip" type="button" id="wa-src" aria-pressed="false">Source</button></div>` : ""}
+    ${pic}${src}</section>`;
+}
+const waWhen = (s) => { if (!s) return ""; const d = new Date(s); return isNaN(d) ? "" : d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }); };
+const waDur = (s) => (s ? s.replace(/^0:/, "").replace(/\.\d+$/, "").replace(/^0(\d)/, "$1") : "");
+function waPhotos(it) {
+  const grid = it.assets.map((a, i) => `<button type="button" data-wa-photo="${i}" title="${esc([waWhen(a.taken), a.city].filter(Boolean).join(" · "))}">
+      <img loading="lazy" alt="" src="/api/wattson/photo/${esc(a.id)}?size=thumbnail">${a.type === "VIDEO" ? `<span class="badge">▶ ${esc(waDur(a.duration))}</span>` : ""}</button>`).join("");
+  return `<section class="panel span-8 wa-file">
+    <div class="panel-head"><h2 style="font-family: var(--font-ui); font-weight: 600">${esc(it.title)}</h2><span class="meta">Immich · ${it.assets.length} ${it.smart ? "best matches" : "newest first"}</span></div>
+    <p class="note">Pulled up ${esc(waAgo(it.at))}. Tap one to see it bigger.</p>
+    <div class="wa-grid-photos">${grid}</div></section>`;
+}
+const waBox = { i: 0, list: [], url: "" };
+function waOpen(i) {
+  waBox.i = (i + waBox.list.length) % waBox.list.length;
+  const a = waBox.list[waBox.i];
+  let box = $("wa-box");
+  if (!box) { box = document.createElement("div"); box.id = "wa-box"; box.className = "wa-box"; document.body.appendChild(box); }
+  const media = a.type === "VIDEO" ? `<video controls autoplay playsinline src="/api/wattson/video/${esc(a.id)}" poster="/api/wattson/photo/${esc(a.id)}?size=preview"></video>`
+    : `<img alt="" src="/api/wattson/photo/${esc(a.id)}?size=preview">`;
+  box.innerHTML = `<div class="media">${media}</div><div class="bar">
+    <button class="btn" type="button" data-wa-step="-1">‹ Back</button>
+    <span>${waBox.i + 1} / ${waBox.list.length}${a.taken ? ` · ${esc(waWhen(a.taken))}` : ""}${a.city ? ` · ${esc(a.city)}` : ""}</span>
+    <button class="btn" type="button" data-wa-step="1">Next ›</button>
+    ${waBox.url ? `<a href="${esc(waBox.url.replace(/\/$/, ""))}/photos/${esc(a.id)}" target="_blank" rel="noopener">Open in Immich</a>` : ""}
+    <button class="btn" type="button" id="wa-close">Close</button></div>`;
+  box.hidden = false;
+}
+function waClose() { const b = $("wa-box"); if (b) { b.hidden = true; b.innerHTML = ""; } }
+document.addEventListener("click", (e) => {
+  const ph = e.target.closest("[data-wa-photo]");
+  if (ph && detail && detail.item && detail.item.kind === "photos") { waBox.list = detail.item.assets; waBox.url = detail.item.immich_url; waOpen(+ph.dataset.waPhoto); return; }
+  const st = e.target.closest("[data-wa-step]");
+  if (st) { waOpen(waBox.i + +st.dataset.waStep); return; }
+  if (e.target.id === "wa-close" || e.target.id === "wa-box" || e.target.classList.contains("media")) { waClose(); return; }
+  if (e.target.id === "wa-src") {
+    const on = e.target.getAttribute("aria-pressed") !== "true";
+    e.target.setAttribute("aria-pressed", String(on)); e.target.textContent = on ? "Picture" : "Source";
+    $("wa-code").hidden = !on; if ($("wa-pic")) $("wa-pic").hidden = on;
+  }
+});
+document.addEventListener("keydown", (e) => {
+  const b = $("wa-box"); if (!b || b.hidden) return;
+  if (e.key === "Escape") waClose(); else if (e.key === "ArrowRight") waOpen(waBox.i + 1); else if (e.key === "ArrowLeft") waOpen(waBox.i - 1);
+});
+
 async function pollWattson() {
   if (document.hidden || !lock.started) return;
   try {
@@ -2782,6 +2857,7 @@ function route() {
   stopShell();
   stopTrMap();
   closeSheet();
+  waClose();
   const tab = !current ? "home" : current.type === "server" ? "server" : current.type === "minecraft" ? "minecraft" : current.type === "terminal" ? "terminal" : current.type === "trains" ? "trains" : current.type === "wattson" ? "wattson"
     : current.type === "weather" || current.type === "weatherday" ? "weather"
     : current.type === "activity" || current.type === "event" ? "activity" : "";
