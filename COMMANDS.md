@@ -23,6 +23,7 @@ The homelab's own tools (everything else here is standard Linux, Docker or Tails
 | `golf-serve` | The GolfApp web server behind `homelab-golf.service` (hides `.git`, no folder listings). Not run by hand | `systemctl status homelab-golf` | §13 |
 | `~/Desktop/Claude/github/sync-repos.sh` | Copies the docs and configs to the `homelab` (public, sanitized) and `homelab-private` GitHub repos | `… sync-repos.sh` (preview) · `--push "message"` | README (top) |
 | `wattson` (user service) | The voice assistant: "hey Wattson, turn on the Christmas lights". Always listening on the headset | `journalctl --user -u wattson -f` · `systemctl --user restart wattson` · `~/repos/voice-assistant/install.sh` | README 3.21 |
+| `wattson-weekly.timer` (user timer) | Sundays 09:30: Wattson's week to the phone, and an automatic tune-up when recommended | `cd ~/repos/voice-assistant && .venv/bin/python weekly.py --report` · `journalctl --user -u wattson-weekly` · `systemctl --user list-timers wattson-weekly.timer` | README 3.21 |
 | `~/.homelab-maintenance` | Not a command: a flag file. While it exists, the watchdog leaves things alone (auto-expires after 24 h) | `touch` / `rm` it | §2 |
 
 `<svc>` = `uptime-kuma`, `beszel`, `dawarich`, `minecraft`, `plex` (and `golfapp` for `apply`).
