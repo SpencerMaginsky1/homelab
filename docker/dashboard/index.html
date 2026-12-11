@@ -413,6 +413,9 @@ a.ev:hover strong { color: var(--accent); }
 .wa-grid-photos .badge { position: absolute; right: 5px; bottom: 5px; background: rgba(0,0,0,.65); color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 999px; font-family: var(--font-data); }
 .wa-box { position: fixed; inset: 0; z-index: 50; background: rgba(5,8,12,.92); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
 .wa-box[hidden] { display: none; }
+.wa-clips { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.wa-clips li { border-top: 1px solid var(--line); padding-top: 10px; }
+.wa-clips audio { width: 100%; margin-top: 6px; }
 .wa-box .media { flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
 .wa-box img, .wa-box video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; }
 /* "wa-bar", not "bar": .bar is the 6 px progress meter above, and borrowing it squashed these buttons off screen (2026-12-11) */
@@ -2730,6 +2733,7 @@ function hlLines(text, lang) {
 function waViewer(it) {
   if (it && it.kind === "image") return waImage(it);
   if (it && it.kind === "photos") return waPhotos(it);
+  if (it && it.kind === "audio") return waAudio(it);
   if (!it) return `<section class="panel span-8 wa-file"><div class="panel-head"><h2>Nothing pulled up yet</h2></div>
     <p class="note">Say “hey Wattson, pull up wattson dot py” (any project file), “pull up the network diagram”, or “show me my latest photos”. Files also open in VS Code when it's connected.</p></section>`;
   const lines = it.binary ? [] : hlLines(it.text, it.lang);
@@ -2829,6 +2833,14 @@ function waPhotos(it) {
     <div class="panel-head"><h2 style="font-family: var(--font-ui); font-weight: 600">${esc(it.title)}</h2><span class="meta">Immich · ${it.assets.length} ${it.smart ? "best matches" : "newest first"}</span></div>
     <p class="note">Pulled up ${esc(waAgo(it.at))}. Tap one to see it bigger.</p>
     <div class="wa-grid-photos">${grid}</div></section>`;
+}
+function waAudio(it) {
+  const clips = (it.clips || []).map((c) => `<li><div class="wa-clip-head"><b>${esc(c.label)}</b>${c.note ? `<span class="note"> · ${esc(c.note)}</span>` : ""}</div>
+      <audio controls preload="none" src="data:${esc(c.mime)};base64,${esc(c.data)}"></audio></li>`).join("");
+  return `<section class="panel span-8 wa-file">
+    <div class="panel-head"><h2 style="font-family: var(--font-ui); font-weight: 600">${esc(it.title || it.name)}</h2><span class="meta">${esc(it.path)} · ${esc(waAgo(it.at))}</span></div>
+    ${it.text ? `<p class="note">${esc(it.text)}</p>` : ""}
+    ${clips ? `<ul class="wa-clips">${clips}</ul>` : `<p class="empty">These clips were cleared to save memory. Ask again to hear them.</p>`}</section>`;
 }
 const waBox = { i: 0, list: [], url: "" };
 function waOpen(i) {

@@ -1376,6 +1376,7 @@ WATTSON_IMAGE = 6_000_000         # base64 characters (a ~4.5 MB picture)
 WATTSON_IMAGES_KEPT = 4           # older pictures drop their data (pull them up again to see them)
 IMMICH_URL = os.environ.get("IMMICH_URL", "").rstrip("/")
 IMMICH_API_KEY = os.environ.get("IMMICH_API_KEY", "").strip()
+AUDIO_MIMES = {"audio/mpeg", "audio/ogg", "audio/wav", "audio/webm"}
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/bmp", "image/x-icon", "image/avif"}
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
@@ -1398,8 +1399,26 @@ def wattson_show(body):
                 "path": _clip(body.get("path"), 500), "name": _clip(body.get("name"), 200), "line": None,
                 "bytes": body.get("bytes") if isinstance(body.get("bytes"), int) else None, "lang": "html"}
         return _wattson_add(item)
+    if kind == "audio":   # voice samples to compare: [{"label", "note", "mime", "data"}], at most 12, 6 MB in all
+        clips, total = [], 0
+        for c in (body.get("clips") or [])[:12]:
+            if not isinstance(c, dict):
+                continue
+            mime, data = c.get("mime"), c.get("data", "")
+            if mime not in AUDIO_MIMES or not isinstance(data, str) or not re.fullmatch(r"[A-Za-z0-9+/=]*", data):
+                continue
+            total += len(data)
+            if total > WATTSON_IMAGE:
+                break
+            clips.append({"label": _clip(c.get("label"), 80), "note": _clip(c.get("note"), 300), "mime": mime, "data": data})
+        if not clips:
+            return {"error": "No sound I can play."}
+        title = _clip(body.get("title"), 200) or "Sounds"
+        return _wattson_add({"id": secrets.token_hex(4), "at": time.time(), "kind": "audio", "name": title, "title": title,
+                             "text": _clip(body.get("text"), 2000), "clips": clips, "project": "wattson",
+                             "project_name": "Wattson", "path": f"{len(clips)} clips", "line": None})
     if kind != "file" or not isinstance(body.get("text", ""), str):
-        return {"error": "I can show files, pictures and photos."}
+        return {"error": "I can show files, pictures, photos and sounds."}
     item = {"id": secrets.token_hex(4), "at": time.time(), "kind": "file",
             "project": _clip(body.get("project"), 100), "project_name": _clip(body.get("project_name"), 100),
             "path": _clip(body.get("path"), 500), "name": _clip(body.get("name"), 200), "lang": _clip(body.get("lang"), 20),
@@ -1431,10 +1450,12 @@ def _wattson_add(item):
         items = [item] + WATTSON["items"][:WATTSON_KEEP - 1]
         pics = 0
         for it in items:   # keep memory small: only the newest few pictures keep their data
-            if it["kind"] == "image" and it.get("data"):
+            if (it["kind"] == "image" and it.get("data")) or (it["kind"] == "audio" and it.get("clips")):
                 pics += 1
                 if pics > WATTSON_IMAGES_KEPT:
                     it["data"], it["dropped"] = "", True
+                    if it["kind"] == "audio":
+                        it["clips"] = []
         WATTSON["items"] = items
         WATTSON["version"] += 1
     log(f"wattson: showing {item['kind']} {item.get('project')}/{item.get('path')}")
