@@ -2871,7 +2871,14 @@ document.addEventListener("keydown", (e) => {
 function zoomify(box, img) {
   const z = { s: 1, x: 0, y: 0, fit: 1, w: 0, h: 0, zoomed: false };
   const ptrs = new Map(); let pinch = null, lastTap = 0;
-  const apply = () => { img.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`; };
+  // the picture can't leave the frame: a side smaller than the frame stays centred, a bigger one can only be
+  // dragged until its edge meets the frame's edge
+  const clamp = () => {
+    const bw = box.clientWidth, bh = box.clientHeight, w = z.w * z.s, h = z.h * z.s;
+    z.x = w <= bw ? (bw - w) / 2 : Math.min(0, Math.max(bw - w, z.x));
+    z.y = h <= bh ? (bh - h) / 2 : Math.min(0, Math.max(bh - h, z.y));
+  };
+  const apply = () => { clamp(); img.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`; };
   function fit() {
     z.w = img.naturalWidth || +img.getAttribute("width") || box.clientWidth;
     z.h = img.naturalHeight || +img.getAttribute("height") || box.clientHeight;
@@ -2880,8 +2887,8 @@ function zoomify(box, img) {
     z.s = z.fit; z.x = (box.clientWidth - z.w * z.s) / 2; z.y = (box.clientHeight - z.h * z.s) / 2; z.zoomed = false; apply();
   }
   function zoomAt(f, cx, cy) {
-    const ns = Math.min(Math.max(z.s * f, z.fit * 0.5), z.fit * 25);
-    z.x = cx - (cx - z.x) * (ns / z.s); z.y = cy - (cy - z.y) * (ns / z.s); z.s = ns; z.zoomed = true; apply();
+    const ns = Math.min(Math.max(z.s * f, z.fit), z.fit * 25);   // no smaller than "fit"
+    z.x = cx - (cx - z.x) * (ns / z.s); z.y = cy - (cy - z.y) * (ns / z.s); z.s = ns; z.zoomed = ns > z.fit * 1.001; apply();
   }
   const local = (e) => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   box.addEventListener("wheel", (e) => { e.preventDefault(); const [x, y] = local(e); zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), x, y); }, { passive: false });
@@ -2898,7 +2905,7 @@ function zoomify(box, img) {
     if (ptrs.size === 2 && pinch) {
       const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
       zoomAt((pinch.s * d / pinch.d) / z.s, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
-    } else if (ptrs.size === 1) { z.x += cur[0] - prev[0]; z.y += cur[1] - prev[1]; z.zoomed = true; apply(); }
+    } else if (ptrs.size === 1 && z.zoomed) { z.x += cur[0] - prev[0]; z.y += cur[1] - prev[1]; apply(); }   // at "fit" there's nothing to move
   });
   const up = (e) => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) box.classList.remove("dragging"); };
   box.addEventListener("pointerup", up); box.addEventListener("pointercancel", up);
