@@ -13,6 +13,7 @@ Serves:
   /api/trains/map           every running train with an estimated position (all lines)
   /api/trains/network       the line segments for the map
   /api/trains/stations      every station complex + platform positions + the default stations
+  /api/trains/alerts        every service alert in effect right now (Wattson's morning briefing)
   /ping                     200 while the web server is up (Docker healthcheck)
   /health                   200 when the MTA feeds answer, 503 when none do (Uptime Kuma)
 """
@@ -660,6 +661,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"edges": NETWORK["edges"], "segs": NETWORK.get("segs", {})})
             if p == "/api/trains/stations":
                 return self.send(200, stations_payload())
+            if p == "/api/trains/alerts":
+                return self.send(200, {"alerts": train_alerts()})
             return self.send(404, {"error": "not found"})
         except Exception as e:  # noqa: BLE001
             log(f"{p}: {e!r}")
