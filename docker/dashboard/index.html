@@ -2751,11 +2751,15 @@ function waSide(d) {
   const recent = (st.recent || []).slice(-8).reverse();
   const rc = recent.length ? `<ul class="wa-list wa-chat">${recent.map((r) => `<li><time>${esc(waAgo(r.at))}</time>“${esc(r.heard)}”<div class="said">${esc(r.said)}</div></li>`).join("")}</ul>`
     : `<p class="empty">Nothing said since Wattson started.</p>`;
+  const notes = (st.notes || []).filter((n) => n && typeof n.text === "string");
+  const nt = notes.length ? `<ul class="wa-list">${notes.map((n) => `<li><span>${esc(n.text)}</span><span class="num">${n.at ? esc(waAgo(n.at)) : ""}</span></li>`).join("")}</ul>`
+    : `<p class="empty">Nothing yet. “Hey Wattson, remember that the spare key is in the blue drawer.”</p>`;
   const cur = d.item ? d.item.id : null;
   const hist = d.history.length > 1 ? `<section class="panel"><div class="panel-head"><h3>Pulled up earlier</h3><span class="meta num">${d.history.length}</span></div>
     <ul class="wa-list">${d.history.map((h) => `<li${h.id === cur ? ' aria-current="true"' : ""}><a href="#wattson-${esc(h.id)}">${esc(h.name)}</a><span class="num">${esc(h.kind === "photos" ? h.path : h.project_name || h.project)} · ${esc(waAgo(h.at))}</span></li>`).join("")}</ul></section>` : "";
   return `<section class="panel"><div class="panel-head"><h3>Timers and reminders</h3></div>${tl}</section>
     <section class="panel"><div class="panel-head"><h3>Light schedules</h3></div>${sc}</section>
+    <section class="panel"><div class="panel-head"><h3>Notes</h3>${notes.length ? `<span class="meta num">${notes.length}</span>` : ""}</div>${nt}</section>
     <section class="panel"><div class="panel-head"><h3>Recent</h3></div>${rc}</section>${hist}`;
 }
 

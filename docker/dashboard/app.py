@@ -1517,7 +1517,7 @@ def immich_open(path, headers=None):
 
 
 def wattson_state(body):
-    keep = {k: body.get(k) for k in ("timers", "schedules", "recent") if isinstance(body.get(k), list)}
+    keep = {k: body.get(k)[:100] for k in ("timers", "schedules", "recent", "notes") if isinstance(body.get(k), list)}
     keep["at"] = time.time()
     with _wattson_lock:
         WATTSON["state"] = keep
