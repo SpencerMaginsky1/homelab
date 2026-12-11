@@ -119,7 +119,7 @@ All times are New York time. Every push goes to the same private ntfy topic, and
 | Trains | HTTP | `http://127.0.0.1:8400/health` (added 2026-11-19; goes down if no MTA feed answers) |
 | Immich | HTTP | `http://192.168.1.179:2283/api/server/ping` (added 2026-11-23) |
 
-- Status page: **`/status/home`**. It has all 13 monitors (Dashboard and Plex added 2026-11-05; Homarr removed 2026-11-11; Tidehold added 2026-11-14; Trains 2026-11-19; Immich and MET capture 2026-11-23). **When you add a monitor, also add it to this status page** to keep it complete.
+- Status page: **`/status/home`**. It has all 14 monitors (Wattson added 2026-12-11; Dashboard and Plex added 2026-11-05; Homarr removed 2026-11-11; Tidehold added 2026-11-14; Trains 2026-11-19; Immich and MET capture 2026-11-23). **When you add a monitor, also add it to this status page** to keep it complete.
 - Because it uses host networking, local services are checked at `127.0.0.1`.
 - If the Pi's ISP changes its WAN IP, "Traffic via PI" will go red. Update the keyword when that happens.
 - **Notifications:** "Phone (ntfy)" is on for **all monitors** and is "Default enabled", so new monitors get it too. It uses the same private topic as the health check (see 3.6). It pushes once when a monitor goes **down** (after 3 failed checks, about 3 min, because retries = 2) and once when it comes back **up**. It's silent while healthy. Test it from Settings → Notifications → Phone (ntfy) → Test.
