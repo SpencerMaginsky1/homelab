@@ -94,6 +94,8 @@ VOICE_TOKEN = os.environ.get("VOICE_TOKEN", "").strip()   # lights-only key for 
 # the iPhone Shortcut's key (set-phone-key.sh): only the SHA-256 of a 256-bit random key is kept here; it can do one
 # thing, ask Wattson a question by text (POST /api/wattson/phone), like the Wattson tab's text box
 PHONE_TOKEN_HASH = os.environ.get("PHONE_TOKEN_HASH", "").strip().lower()
+PHONE_MAX_FAILS = 10
+_phone_fails = []   # times of wrong phone keys in the last 10 minutes
 TERM_SOCK = os.environ.get("TERM_SOCK", "/run/mc-console/term.sock")
 LOCK_IDLE_MINUTES = max(1, int(os.environ.get("LOCK_IDLE_MINUTES", "10")))
 KASA_HOSTS = [h.strip() for h in os.environ.get("KASA_HOSTS", "").split(",") if h.strip()]
@@ -1718,20 +1720,29 @@ class Handler(BaseHTTPRequestHandler):
         return bool(VOICE_TOKEN and got) and hmac.compare_digest(got.encode(), VOICE_TOKEN.encode())
 
     def phone_ok(self):
-        """The iPhone Shortcut's key (PHONE_TOKEN_HASH); good for /api/wattson/phone only."""
+        """The iPhone Shortcut's key (PHONE_TOKEN_HASH); good for /api/wattson/phone only. After PHONE_MAX_FAILS wrong
+        keys in 10 minutes, every phone request is refused for 10 minutes (12 digits can't be guessed at that rate)."""
+        with _auth_lock:
+            _phone_fails[:] = [t for t in _phone_fails if time.time() - t < 600]
+            if len(_phone_fails) >= PHONE_MAX_FAILS:
+                log("wattson: phone route locked for a few minutes (too many wrong keys)")
+                return False
         # forgiving about how it was typed on a phone: "Bearer <key>", "bearer<key>", the key alone, or the key with
         # spaces/line breaks from copying it out of the Terminal page (the key itself has none). The key must match exactly.
         got = re.sub(r"\s+", "", self.headers.get("Authorization") or "")
         got = re.sub(r"^bearer:?", "", got, flags=re.I)
-        got = re.sub(r"[^a-z0-9]", "", got.lower())   # the key is six words: spaces, dashes and capitals don't matter
+        got = re.sub(r"[^0-9]", "", got)   # the key is 12 digits: spaces, dashes or anything else typed around them don't matter
         if not (PHONE_TOKEN_HASH and got) or len(got) > 200:
             names = sorted(k for k in self.headers.keys() if k.lower() not in ("cookie",))
             log(f"wattson: phone key {'too long (' + str(len(got)) + ' characters)' if got else 'missing'}; "
                 f"header names sent: {', '.join(names)}")   # names only, never values
             return False
         ok = hmac.compare_digest(hashlib.sha256(got.encode()).hexdigest().encode(), PHONE_TOKEN_HASH.encode())
+        if not ok:
+            with _auth_lock:
+                _phone_fails.append(time.time())
         if not ok:   # a hint for fixing the Shortcut, never the key itself
-            log(f"wattson: phone key mismatch ({len(got)} characters after 'Bearer')")
+            log(f"wattson: phone key mismatch ({len(got)} digits after 'Bearer'; it should be 12)")
         return ok
 
     def locked(self):
