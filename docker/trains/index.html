@@ -102,6 +102,12 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 .tpsug button:hover, .tpsug button:focus { background: var(--accent-soft); }
 .tpsug .k { font-size: 11px; color: var(--muted); margin-left: auto; flex: none; }
 .tpsug .wait { padding: 9px 11px; font-size: 12.5px; color: var(--muted); }
+.tpwhen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
+.tpwhen .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.tpwhen .seg button { border: 0; border-left: 1px solid var(--line); background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; padding: 7px 11px; cursor: pointer; touch-action: manipulation; }
+.tpwhen .seg button:first-child { border-left: 0; }
+.tpwhen .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+.tpwhen input { padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--sunk); color: var(--fg); font: inherit; font-size: 16px; }
 .tprecent { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .tprecent button { border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
 .tpnote { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
@@ -368,7 +374,15 @@ document.addEventListener("click", (e) => {
 });
 
 /* trip planner */
-const TP = { from: null, to: null, sug: {}, gseq: 0, gtimer: null, pseq: 0 };
+const TP = { from: null, to: null, sug: {}, gseq: 0, gtimer: null, pseq: 0, when: "now", at: null };
+// "Leave at" / "Arrive by": a datetime-local value in this browser's time (the app's planner uses the MTA timetable
+// past ~50 minutes ahead, the live predictions before that)
+const tpLocalValue = (ms) => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+function tpWhenHtml() {
+  const b = (k, t) => `<button type="button" data-tpwhen="${k}" class="${TP.when === k ? "on" : ""}">${t}</button>`;
+  return `<span class="seg" role="group" aria-label="When">${b("now", "Leave now")}${b("at", "Leave at")}${b("by", "Arrive by")}</span>`
+    + (TP.when === "now" ? "" : `<input type="datetime-local" id="tp-at" aria-label="Date and time" value="${TP.at ? tpLocalValue(TP.at) : ""}">`);
+}
 const WALK_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="4" r="2"/><path d="M10 21l2-6 3 3v3M9 12l2-4 4 2 2 3M11 8l-3 3v3"/></svg>`;
 const XFER_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>`;
 const fmtClock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -377,7 +391,7 @@ const tpRecent = () => { try { return JSON.parse(store.get("tripRecent") || "[]"
 function tpInit() {
   const p = $("tp");
   if (!p) return;
-  p.innerHTML = `<div class="panel-head"><h2>Plan a trip</h2><span class="meta">Fastest train on live times</span></div>
+  p.innerHTML = `<div class="panel-head"><h2>Plan a trip</h2><span class="meta">Live times, or the timetable ahead</span></div>
     <div class="tpgrid">
       <div class="tpf"><label for="tp-from">From</label><div class="tpin"><input id="tp-from" type="search" placeholder="Address, place or station" autocomplete="off" enterkeyhint="next">
         <button type="button" class="tploc" id="tp-loc" title="Use my location" aria-label="Use my location"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/><circle cx="12" cy="12" r="7.5"/></svg></button></div>
@@ -386,6 +400,7 @@ function tpInit() {
         <div class="tpsug" id="tp-to-sug" hidden></div></div>
       <button type="button" class="tpgo" id="tp-go">Find trains</button>
     </div>
+    <div class="tpwhen" id="tp-when">${tpWhenHtml()}</div>
     <div class="tprecent" id="tp-recent"></div>
     <p class="tpnote" id="tp-note" hidden></p>
     <div class="tpout" id="tp-out"></div>`;
@@ -475,7 +490,10 @@ async function tpPlan() {
   const seq = ++TP.pseq;
   $("tp-out").innerHTML = `<p class="loading">Finding the fastest trains…</p>`;
   try {
-    const r = await api(`/api/trains/plan?from=${encodeURIComponent(tpSpec(TP.from))}&to=${encodeURIComponent(tpSpec(TP.to))}`);
+    const when = TP.when !== "now" && TP.at ? `&${TP.when === "by" ? "arrive_by" : "at"}=${TP.at}` : "";
+    if (TP.when !== "now" && !TP.at) { tpNote("Pick a date and time."); $("tp-out").innerHTML = ""; return; }
+    if (TP.when !== "now") $("tp-out").innerHTML = `<p class="loading">Looking it up in the timetable…</p>`;
+    const r = await api(`/api/trains/plan?from=${encodeURIComponent(tpSpec(TP.from))}&to=${encodeURIComponent(tpSpec(TP.to))}${when}`);
     if (seq !== TP.pseq || !$("tp-out")) return;
     TP.last = r;
     if (TP.shown != null) { TP.shown = null; trClearRoute(); }
@@ -487,9 +505,10 @@ function tpRender(r) {
   const out = $("tp-out");
   if (!out) return;
   if (r.error && !(r.options || []).length) { out.innerHTML = `<p class="empty">${esc(r.error)}</p>`; return; }
-  const now = Date.now();
+  const now = Date.now(), ahead = r.start && r.start - r.now > 60000 || r.source === "timetable" || TP.when === "by";
+  const day = (ms) => { const d = new Date(ms), t = new Date(); return d.toDateString() === t.toDateString() ? "" : d.toLocaleDateString([], { weekday: "short" }) + " "; };
   const opts = (r.options || []).map((o, i) => {
-    const tot = Math.max(1, Math.round((o.arrive - now) / 60000)), lv = Math.round((o.leave - now) / 60000);
+    const tot = Math.max(1, Math.round((o.arrive - (ahead ? o.leave : now)) / 60000)), lv = Math.round((o.leave - now) / 60000);
     const rides = o.legs.filter((l) => l.type === "ride");
     const chain = o.legs.map((l) => l.type === "ride" ? rtBadge(l.route) : l.type === "walk" && l.min ? `<span>${WALK_SVG.replace("<svg", '<svg width="13" height="13" style="fill:none;stroke:currentColor;stroke-width:2"')}${l.min}</span>` : "").filter(Boolean).join("<span>›</span>");
     const legs = o.legs.map((l) => {
@@ -501,16 +520,20 @@ function tpRender(r) {
     const chg = `<span class="tptag plain">${o.changes ? `${o.changes} change${o.changes > 1 ? "s" : ""}` : "no changes"}</span>`;
     return `<div class="tpopt${i === 0 ? " best" : ""}${TP.shown === i ? " shown" : ""}" data-tpopt="${i}" role="button" tabindex="0" aria-label="Show this trip on the map">
       <div class="tpsum"><span class="tot">${tot} min</span><span class="arr">arrive ${fmtClock(o.arrive)}</span>
-        <span class="lv${lv <= 1 ? " now" : ""}">${lv <= 0 ? "leave now" : `leave in ${lv} min`}</span>${tag}${chg}
+        <span class="lv${!ahead && lv <= 1 ? " now" : ""}">${ahead ? `leave ${day(o.leave)}${fmtClock(o.leave)}` : lv <= 0 ? "leave now" : `leave in ${lv} min`}</span>${tag}${chg}
         <span class="tpmap">${TP.shown === i ? "On the map ✓" : "Show on map"}</span></div>
       <div class="tpchain">${chain}${(o.later || []).length ? `<span class="tplater">· also ${o.later.map((x) => `${x.route !== rides[0].route ? rtBadge(x.route) + " " : ""}${fmtClock(x.dep)}`).join(", ")}</span>` : ""}</div>
       ${i === 0 ? `<ul class="tplegs">${legs}</ul>` : `<details><summary>Steps (first train ${fmtClock(rides[0].dep)})</summary><ul class="tplegs">${legs}</ul></details>`}
     </div>`;
   }).join("");
-  const walk = r.walk_min && (!r.options.length || r.walk_min <= Math.round((r.options[0].arrive - now) / 60000)) ? `<p class="tpnote">Walking all the way is about ${r.walk_min} min${r.options.length ? ", as fast as the train" : ""}.</p>` : "";
-  out.innerHTML = opts + walk + (r.note ? `<p class="empty">${esc(r.note)}</p>` : "") + (opts ? `<p class="tpnote">Times are the MTA's live predictions; walking is estimated at about 3 mph.</p>` : "");
+  const walk = r.walk_min && (!r.options.length || r.walk_min <= Math.round((r.options[0].arrive - (ahead ? r.options[0].leave : now)) / 60000)) ? `<p class="tpnote">Walking all the way is about ${r.walk_min} min${r.options.length ? ", as fast as the train" : ""}.</p>` : "";
+  out.innerHTML = opts + walk + (r.note ? `<p class="empty">${esc(r.note)}</p>` : "") + (opts ? `<p class="tpnote">${r.source === "timetable" ? "Times are from the MTA timetable, planned service changes included; live delays aren't known this far ahead."
+    : "Times are the MTA's live predictions."} Walking is estimated at about 3 mph.</p>` : "");
 }
 
+document.addEventListener("change", (e) => {
+  if (e.target.id === "tp-at") { const t = new Date(e.target.value).getTime(); TP.at = isNaN(t) ? null : t; if (TP.from && TP.to) tpPlan(); }
+});
 document.addEventListener("input", (e) => {
   if (e.target.id === "tp-from" || e.target.id === "tp-to") tpSuggest(e.target.id.slice(3), e.target.value);
 });
@@ -528,6 +551,14 @@ document.addEventListener("click", (e) => {
   if (rc) { tpPick("to", tpRecent()[+rc.dataset.tprecent]); return; }
   if (e.target.closest("#tp-loc")) { tpLocate(false); return; }
   if (e.target.closest("#tp-go")) { tpPlan(); return; }
+  const wb = e.target.closest("[data-tpwhen]");
+  if (wb) {
+    TP.when = wb.dataset.tpwhen;
+    if (TP.when !== "now" && !TP.at) TP.at = Math.ceil((Date.now() + 3600000) / 900000) * 900000;   // the next quarter hour, an hour on
+    $("tp-when").innerHTML = tpWhenHtml();
+    if (TP.from && TP.to) tpPlan();
+    return;
+  }
   if (!e.target.closest(".tpf")) document.querySelectorAll(".tpsug").forEach((b) => { b.hidden = true; });
 });
 

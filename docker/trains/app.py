@@ -4,11 +4,15 @@ Split out of the dashboard (which still has its Trains tab: it forwards its /api
 No keys, no logins, no database, no outside Python packages.
   MTA GTFS-realtime  the eight subway feeds + service alerts, decoded by a small built-in protobuf reader
   static GTFS        stations.json, network.json (track shapes), complexes.json, made by build-network.py
+  MTA timetable      the supplemented GTFS (planned service changes for the next week included), downloaded twice a
+                     day into memory, for planning trips more than ~50 minutes ahead (the live feeds cover about an hour)
   Nominatim          OpenStreetMap address search for the planner (max 1 request a second, cached an hour)
 Serves:
   /                         the web app (index.html)
   /api/trains?s=c602,632&n=8   next arrivals + alerts at up to 4 stations (complex or platform-group ids)
   /api/trains/plan?from=lat,lon|cid&to=...   fastest trips on the live predictions (walk + trains + transfers)
+       &at=<epoch ms>         leave at that time instead of now (past ~50 min ahead: from the MTA timetable)
+       &arrive_by=<epoch ms>  the latest trip that gets there by then
   /api/trains/geocode?q=    address/place search in NYC
   /api/trains/map           every running train with an estimated position (all lines)
   /api/trains/network       the line segments for the map
@@ -499,11 +503,117 @@ def _csa(data, origin, dest, now, exclude):
     return {"legs": legs, "arrive": int(best * 1000), "leave": int(leave), "first_trip": first_trip}
 
 
+# ---------------------------------------------------------------- the timetable, for planning ahead
+SCHED_URL = os.environ.get("SCHED_URL", "https://rrgtfsfeeds.s3.amazonaws.com/gtfs_supplemented.zip")
+LIVE_AHEAD = 50 * 60          # a trip starting within this many seconds uses the live feeds; later, the timetable
+SCHED_WINDOW = 4 * 3600       # connections searched after the start time
+_sched_lock = threading.Lock()
+_sched = {"zip": None, "at": 0.0, "days": {}}   # days: "YYYYMMDD" -> [trip], newest few kept
+
+
+def _sched_zip():
+    """The timetable zip, in memory (20 MB); fetched again after 12 hours (the MTA updates it through the day)."""
+    import io
+    import zipfile
+    if _sched["zip"] is None or time.time() - _sched["at"] > 12 * 3600:
+        req = urllib.request.Request(SCHED_URL, headers={"User-Agent": "homelab-trains/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read()
+        _sched.update(zip=zipfile.ZipFile(io.BytesIO(data)), at=time.time(), days={})
+        log(f"timetable downloaded ({len(data) / 1e6:.0f} MB)")
+    return _sched["zip"]
+
+
+def _local_midnight(ymd):
+    """Epoch seconds of 00:00 on that date in New York (GTFS times count from noon minus 12 h, so DST days work)."""
+    return time.mktime(time.strptime(ymd + " 12:00", "%Y%m%d %H:%M")) - 12 * 3600
+
+
+def _sched_day(ymd):
+    """Every train of that service day, as the live feeds give them: {id, route, stops: [(stop id, epoch)]}.
+    ~18 s and ~40 MB to build (one pass over 139 MB of stop times), so today's and tomorrow's are made ahead."""
+    import io
+    with _sched_lock:
+        z = _sched_zip()
+        if ymd in _sched["days"]:
+            return _sched["days"][ymd]
+        t0, wd = time.time(), time.strptime(ymd, "%Y%m%d").tm_wday
+        active = set()
+        for line in z.read("calendar.txt").decode().splitlines()[1:]:
+            f = line.strip().split(",")
+            if len(f) >= 10 and f[1 + wd] == "1" and f[8] <= ymd <= f[9]:
+                active.add(f[0])
+        for line in z.read("calendar_dates.txt").decode().splitlines()[1:]:
+            f = line.strip().split(",")
+            if len(f) >= 3 and f[1] == ymd:
+                (active.add if f[2] == "1" else active.discard)(f[0])
+        route = {}
+        for line in z.read("trips.txt").decode().splitlines()[1:]:
+            f = line.split(",")
+            if len(f) > 2 and f[2] in active:
+                route[f[1]] = f[0]
+        base, stops = _local_midnight(ymd), {}
+        with z.open("stop_times.txt") as fh:
+            for line in io.TextIOWrapper(fh, "utf-8"):
+                tid, _, rest = line.partition(",")
+                if tid in route:
+                    sid, arr, dep, _ = rest.split(",", 3)
+                    h, m, s = (arr or dep).split(":")
+                    stops.setdefault(tid, []).append((sid, base + int(h) * 3600 + int(m) * 60 + int(s)))
+        trips = [{"id": tid, "route": route[tid], "stops": sorted(st, key=lambda x: x[1])} for tid, st in stops.items()]
+        _sched["days"][ymd] = trips
+        for old in sorted(_sched["days"])[:-3]:
+            del _sched["days"][old]
+        log(f"timetable for {ymd}: {len(trips)} trains in {time.time() - t0:.0f} s")
+        return trips
+
+
+def sched_connections(start):
+    """Like train_connections(), from the timetable: trains of the service day of start (and the day before, whose
+    late trains run past midnight), every hop leaving within SCHED_WINDOW of start."""
+    day = time.strftime("%Y%m%d", time.localtime(start))
+    prev = time.strftime("%Y%m%d", time.localtime(_local_midnight(day) - 6 * 3600))
+    trips, conns = [], []
+    for ymd in (prev, day):
+        for tr in _sched_day(ymd):
+            st = tr["stops"]
+            if st[-1][1] < start or st[0][1] > start + SCHED_WINDOW:
+                continue
+            ti = len(trips)
+            trips.append(tr)
+            for k in range(len(st) - 1):
+                (a, ta), (b, tb) = st[k], st[k + 1]
+                if start <= ta <= start + SCHED_WINDOW and tb >= ta and a[:-1] in STATIONS and b[:-1] in STATIONS:
+                    conns.append((ta, tb, a[:-1], b[:-1], ti, k))
+    conns.sort()
+    return {"trips": trips, "conns": conns, "deps": [c[0] for c in conns]}
+
+
+def _sched_warm():
+    """Today's and tomorrow's timetable made in the background, and again after each midnight and download."""
+    while True:
+        try:
+            now = time.time()
+            for ahead in (0, 1):
+                _sched_day(time.strftime("%Y%m%d", time.localtime(now + ahead * 86400)))
+        except Exception as e:  # noqa: BLE001 - the live planner works without it; retried next round
+            log(f"timetable: {e!r}")
+        time.sleep(1800)
+
+
 def trip_plan(qs):
     f, t = qs.get("from", [""])[0], qs.get("to", [""])[0]
     if not f or not t:
         return {"error": "Give a start and a destination."}
-    now = time.time()
+    now = real_now = time.time()
+    def _ms(name):
+        v = qs.get(name, [""])[0]
+        return int(v) / 1000 if v.isdigit() else None
+    at, by = _ms("at"), _ms("arrive_by")
+    if at and at > now:
+        now = at
+    if by and by > real_now + 8 * 86400 or now > real_now + 8 * 86400:
+        return {"error": "The timetable only covers about the next week.", "options": []}
     origin, o_pt = _ends(f, True)
     dest_list, d_pt = _ends(t, False)
     if not origin or not dest_list:
@@ -511,7 +621,23 @@ def trip_plan(qs):
     dest = {}
     for sid, w in dest_list:
         dest[sid] = min(w, dest.get(sid, 99))
-    data = train_connections()
+    live = (by or now) < real_now + LIVE_AHEAD
+    if by and not live:
+        # the latest start that still gets there by then: arrival only grows with the start time, so halve the gap
+        lo, hi = by - 3 * 3600, by
+        data = sched_connections(lo)
+        first = _csa(data, origin, dest, lo, set())
+        if not first or first["arrive"] / 1000 > by:
+            now = lo
+        else:
+            for _ in range(9):
+                mid = (lo + hi) / 2
+                o = _csa(data, origin, dest, mid, set())   # one slice from lo covers every mid (window 4 h > 3 h)
+                lo, hi = (mid, hi) if o and o["arrive"] / 1000 <= by else (lo, mid)
+            now = lo
+    elif by:
+        now = max(real_now, now)
+    data = train_connections() if live else sched_connections(now)
     trips = data["trips"]
     rides = lambda x: [l for l in x["legs"] if l["type"] == "ride"]
     walked = lambda x: sum(l["min"] for l in x["legs"] if l["type"] == "walk" or (l["type"] == "transfer" and l.get("walk")))
@@ -564,8 +690,12 @@ def trip_plan(qs):
         o["changes"] = len(rides(o)) - 1
         opts.append(o)
     walk = _walk_min(_m(o_pt[0], o_pt[1], d_pt[0], d_pt[1]))
-    return {"now": int(now * 1000), "options": opts, "walk_min": round(walk), "from": list(o_pt), "to": list(d_pt),
-            "note": None if opts else "No train gets there within the time the live feeds cover (about the next hour)."}
+    if by:
+        opts = [o for o in opts if o["arrive"] / 1000 <= by + 60] or opts[:1]
+    return {"now": int(real_now * 1000), "start": int(now * 1000), "source": "live" if live else "timetable",
+            "options": opts, "walk_min": round(walk), "from": list(o_pt), "to": list(d_pt),
+            "note": (None if opts else "No train gets there within the time the live feeds cover (about the next hour)."
+                     if live else None if opts else "No train found in the timetable for that time.")}
 
 
 _geo_lock, _geo_last = threading.Lock(), [0.0]
@@ -671,4 +801,5 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     log(f"trains listening on :{PORT} ({len(COMPLEXES)} stations)")
+    threading.Thread(target=_sched_warm, daemon=True, name="timetable").start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

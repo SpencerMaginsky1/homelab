@@ -20,7 +20,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    mem_limit: 256m
+    mem_limit: 512m          # 256m until 2026-12-12; the timetable for planning ahead keeps ~40 MB a day in memory
     healthcheck:             # web server only; Uptime Kuma watches the MTA feeds via /health
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8400/ping"]
       interval: 60s
