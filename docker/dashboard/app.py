@@ -1719,10 +1719,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def phone_ok(self):
         """The iPhone Shortcut's key (PHONE_TOKEN_HASH); good for /api/wattson/phone only."""
-        got = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        # forgiving about how it was typed on a phone: "Bearer <key>", "bearer<key>", the key alone, or the key with
+        # spaces/line breaks from copying it out of the Terminal page (the key itself has none). The key must match exactly.
+        got = re.sub(r"\s+", "", self.headers.get("Authorization") or "")
+        got = re.sub(r"^bearer:?", "", got, flags=re.I)
+        got = re.sub(r"[^a-z0-9]", "", got.lower())   # the key is six words: spaces, dashes and capitals don't matter
         if not (PHONE_TOKEN_HASH and got) or len(got) > 200:
+            names = sorted(k for k in self.headers.keys() if k.lower() not in ("cookie",))
+            log(f"wattson: phone key {'too long (' + str(len(got)) + ' characters)' if got else 'missing'}; "
+                f"header names sent: {', '.join(names)}")   # names only, never values
             return False
-        return hmac.compare_digest(hashlib.sha256(got.encode()).hexdigest().encode(), PHONE_TOKEN_HASH.encode())
+        ok = hmac.compare_digest(hashlib.sha256(got.encode()).hexdigest().encode(), PHONE_TOKEN_HASH.encode())
+        if not ok:   # a hint for fixing the Shortcut, never the key itself
+            log(f"wattson: phone key mismatch ({len(got)} characters after 'Bearer')")
+        return ok
 
     def locked(self):
         return self.send(401, {"error": "The dashboard is locked.", "locked": True})
