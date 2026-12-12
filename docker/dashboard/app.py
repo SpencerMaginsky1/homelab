@@ -38,6 +38,8 @@ every 30 s, so a restart empties the tab only until then (pulled-up files are go
   GET  /api/wattson/reply/<id>   waits up to 25 s: {heard, said, audio (WAV, base64)} or {pending: true}
   GET  /api/wattson/inbox   (VOICE_TOKEN) Wattson waits here up to 25 s for the next request
   POST /api/wattson/reply   (VOICE_TOKEN) {id, heard, said, audio}
+  POST /api/wattson/phone   (PHONE_TOKEN, the iPhone Shortcut) {text} -> {said, heard}: asks and waits for the answer
+                            (up to ~45 s, for web answers); errors come back as {said: "..."} too, so the phone says them
   /ping                    200 while the web server is up (Docker healthcheck)
 Lock screen: every /api/ route except /api/auth/* needs the dashboard password (DASHBOARD_PASSWORD_HASH in
 .env, set with set-password.sh). A session ends after LOCK_IDLE_MINUTES with no keyboard/mouse/touch activity;
@@ -89,6 +91,9 @@ CONSOLE_PASSWORD = "" if CONSOLE_PASSWORD_HASH else os.environ.get("CONSOLE_PASS
 DASHBOARD_PASSWORD_HASH = os.environ.get("DASHBOARD_PASSWORD_HASH", "").strip()   # scrypt:n:r:p:salt:hash (hex)
 TERMINAL_PASSWORD_HASH = os.environ.get("TERMINAL_PASSWORD_HASH", "").strip()
 VOICE_TOKEN = os.environ.get("VOICE_TOKEN", "").strip()   # lights-only key for the Wattson voice assistant
+# the iPhone Shortcut's key (set-phone-key.sh): only the SHA-256 of a 256-bit random key is kept here; it can do one
+# thing, ask Wattson a question by text (POST /api/wattson/phone), like the Wattson tab's text box
+PHONE_TOKEN_HASH = os.environ.get("PHONE_TOKEN_HASH", "").strip().lower()
 TERM_SOCK = os.environ.get("TERM_SOCK", "/run/mc-console/term.sock")
 LOCK_IDLE_MINUTES = max(1, int(os.environ.get("LOCK_IDLE_MINUTES", "10")))
 KASA_HOSTS = [h.strip() for h in os.environ.get("KASA_HOSTS", "").split(",") if h.strip()]
@@ -1469,8 +1474,8 @@ _ask_cv = threading.Condition()
 ASK_AUDIO = 2_000_000             # base64 characters: ~45 s of 16 kHz speech
 
 
-def wattson_ask(body):
-    audio, text = body.get("audio"), body.get("text")
+def wattson_ask(body, phone=False):
+    audio, text = (None, body.get("text")) if phone else (body.get("audio"), body.get("text"))
     if isinstance(audio, str) and audio and len(audio) <= ASK_AUDIO and re.fullmatch(r"[A-Za-z0-9+/=]+", audio):
         req = {"audio": audio}
     elif isinstance(text, str) and text.strip():
@@ -1482,6 +1487,8 @@ def wattson_ask(body):
             return {"error": "Wattson isn't connected to the dashboard right now."}
         req["id"] = secrets.token_hex(6)
         req["at"] = time.time()
+        if phone:
+            req["phone"] = True   # Wattson skips making his voice: the phone reads the text out
         _ask["queue"] = [q for q in _ask["queue"] if time.time() - q["at"] < 60][-4:] + [req]
         _ask_cv.notify_all()
     return {"ok": True, "id": req["id"]}
@@ -1525,6 +1532,19 @@ def wattson_reply_out(rid):
             if left <= 0:
                 return {"pending": True}
             _ask_cv.wait(left)
+
+
+def wattson_phone(body):
+    """The iPhone Shortcut: ask, then wait for the answer (web answers take ~20 s). Always {said: ...} to speak."""
+    res = wattson_ask(body, phone=True)
+    if "error" in res:
+        return {"said": res["error"]}
+    end = time.time() + 45
+    while time.time() < end:
+        r = wattson_reply_out(res["id"])
+        if not r.get("pending"):
+            return {"said": r.get("said") or "Sorry, I didn't get an answer.", "heard": r.get("heard", "")}
+    return {"said": "Sorry, that took too long. Try again in a moment."}
 
 
 def wattson_asset_ok(aid):
@@ -1696,6 +1716,13 @@ class Handler(BaseHTTPRequestHandler):
         """The voice assistant's bearer token; good for /api/lights and VOICE_POSTS only."""
         got = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
         return bool(VOICE_TOKEN and got) and hmac.compare_digest(got.encode(), VOICE_TOKEN.encode())
+
+    def phone_ok(self):
+        """The iPhone Shortcut's key (PHONE_TOKEN_HASH); good for /api/wattson/phone only."""
+        got = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        if not (PHONE_TOKEN_HASH and got) or len(got) > 200:
+            return False
+        return hmac.compare_digest(hashlib.sha256(got.encode()).hexdigest().encode(), PHONE_TOKEN_HASH.encode())
 
     def locked(self):
         return self.send(401, {"error": "The dashboard is locked.", "locked": True})
@@ -1938,6 +1965,13 @@ class Handler(BaseHTTPRequestHandler):
                 _dash_sessions.pop(self.cookie("dashsess"), None)
                 _term_unlocked.discard(self.cookie("dashsess"))
             return self.send(200, {"ok": True}, headers={"Set-Cookie": dash_cookie.format("", 0)})
+        if p == "/api/wattson/phone":   # only the phone's key; nothing else gets in this way
+            if not self.phone_ok():
+                log(f"wattson: refused a phone request from {ip} (bad or missing key)")
+                return self.send(403, {"said": "That key isn't right. Check the Wattson shortcut's settings."})
+            res = wattson_phone(body)
+            log(f"wattson: phone request from {ip}")
+            return self.send(200, res)
         if not (self.dash_ok(touch=(p == "/api/auth/active")) or voice_post):
             return self.locked()
         if p == "/api/wattson/show" and voice_post:
