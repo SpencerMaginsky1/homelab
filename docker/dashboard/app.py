@@ -1572,7 +1572,7 @@ def _wattson_panels(body):
     out = {}
     cl = body.get("claude")
     if isinstance(cl, dict):
-        days = [{"day": d["day"], **{k: num(d.get(k)) for k in ("heard", "claude", "saved", "learned", "calls")}}
+        days = [{"day": d["day"], **{k: num(d.get(k)) for k in ("heard", "claude", "saved", "learned", "garbled", "calls")}}
                 for d in (cl.get("days") if isinstance(cl.get("days"), list) else [])[:14]
                 if isinstance(d, dict) and isinstance(d.get("day"), str) and re.fullmatch(r"\d{4}-\d\d-\d\d", d["day"])]
         out["claude"] = {"calls": num(cl.get("calls")), "cap": num(cl.get("cap")), "days": days}

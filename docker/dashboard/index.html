@@ -2777,13 +2777,13 @@ function waSide(d) {
   // Claude use: today's calls against the daily cap, and how much he handled on his own
   const n = (v) => Math.max(0, Math.round(Number(v)) || 0);   // only ever numbers into the page
   const cl = st.claude && { calls: n(st.claude.calls), cap: n(st.claude.cap) };
-  const days = ((st.claude && Array.isArray(st.claude.days) && st.claude.days) || []).map((x) => ({ day: String(x.day), calls: n(x.calls), heard: n(x.heard), claude: n(x.claude), saved: n(x.saved), learned: n(x.learned) }));
+  const days = ((st.claude && Array.isArray(st.claude.days) && st.claude.days) || []).map((x) => ({ day: String(x.day), calls: n(x.calls), heard: n(x.heard), claude: n(x.claude), saved: n(x.saved), learned: n(x.learned), garbled: n(x.garbled) }));
   const today = days[days.length - 1] || {};
   let claude = "";
   if (cl) {
     const pct = cl.cap ? 100 * cl.calls / cl.cap : 0, top = Math.max(1, ...days.map((x) => x.calls || 0));
     const own = Math.max(0, (today.heard || 0) - (today.claude || 0));
-    const how = [today.learned ? `${today.learned} by the phrasing matcher` : "", today.saved ? `${today.saved} from saved answers` : ""].filter(Boolean).join(", ");
+    const how = [today.learned ? `${today.learned} by the phrasing matcher` : "", today.saved ? `${today.saved} from saved answers` : "", today.garbled ? `${today.garbled} too garbled to send` : ""].filter(Boolean).join(", ");
     claude = `<section class="panel"><div class="panel-head"><h3>Claude use</h3><span class="meta num">${cl.calls}${cl.cap ? ` / ${cl.cap}` : ""} calls today</span></div>
       ${cl.cap ? `<div class="bar"><i class="${level(pct, 60, 90)}" style="width:${Math.max(cl.calls ? 2 : 0, Math.min(100, pct))}%"></i></div>` : ""}
       <p class="note" style="margin-top:8px">${today.heard ? `${today.heard} thing${today.heard === 1 ? "" : "s"} asked today, ${own} handled without Claude${how ? ` (${how})` : ""}.` : "Nothing asked yet today."}</p>
