@@ -2775,7 +2775,10 @@ function waSide(d) {
   const busy = TALK.state !== "idle" ? " disabled" : "";
   const cmd = (label, say, extra = "") => `<button class="chip" type="button" data-wa-cmd="${esc(say)}"${extra}${busy}>${label}</button>`;
   // Claude use: today's calls against the daily cap, and how much he handled on his own
-  const cl = st.claude, days = (cl && cl.days) || [], today = days[days.length - 1] || {};
+  const n = (v) => Math.max(0, Math.round(Number(v)) || 0);   // only ever numbers into the page
+  const cl = st.claude && { calls: n(st.claude.calls), cap: n(st.claude.cap) };
+  const days = ((st.claude && Array.isArray(st.claude.days) && st.claude.days) || []).map((x) => ({ day: String(x.day), calls: n(x.calls), heard: n(x.heard), claude: n(x.claude), saved: n(x.saved), learned: n(x.learned) }));
+  const today = days[days.length - 1] || {};
   let claude = "";
   if (cl) {
     const pct = cl.cap ? 100 * cl.calls / cl.cap : 0, top = Math.max(1, ...days.map((x) => x.calls || 0));
@@ -2787,14 +2790,15 @@ function waSide(d) {
       <div class="wa-week">${days.map((x) => `<div title="${esc(x.day)}: ${x.calls} calls, ${x.heard} asked"><span class="col"><i class="${x.calls ? "" : "none"}" style="height:${x.calls ? Math.max(6, 100 * x.calls / top) : 0}%"></i></span><b>${x.calls}</b>${esc(new Date(x.day + "T12:00").toLocaleDateString([], { weekday: "narrow" }))}</div>`).join("")}</div></section>`;
   }
   // Lists: tick things off, add by typing. Each button sends Wattson the sentence you would say
-  const all = { shopping: [], "to-do": [], ...(st.lists || {}) };
+  const all = { shopping: [], "to-do": [] };
+  for (const [k, v] of Object.entries(st.lists || {})) if (Array.isArray(v)) all[k] = v.filter((x) => typeof x === "string");
   const lists = st.lists ? `<section class="panel"><div class="panel-head"><h3>Lists</h3></div>${Object.entries(all).filter(([k, v]) => v.length || k === "shopping" || k === "to-do").map(([k, v]) => `
       <div class="wa-sub"><span>${esc(k)}</span>${v.length ? `<span class="num">${v.length}</span>` : ""}</div>
-      ${v.length ? `<ul class="wa-list">${v.map((x) => `<li><span>${esc(x)}</span>${cmd("✓", `take ${x} off the ${k} list`, ` aria-label="Tick off ${esc(x)}"`)}</li>`).join("")}</ul>` : ""}
-      <form class="wa-add" data-wa-list="${esc(k)}" autocomplete="off"><input placeholder="Add to ${esc(k)}" aria-label="Add to the ${esc(k)} list" maxlength="80"${busy}><button class="btn" type="submit"${busy}>Add</button>${v.length > 1 ? `<button class="btn" type="button" data-wa-cmd="clear the ${esc(k)} list" data-wa-sure="Clear the ${esc(k)} list?"${busy}>Clear</button>` : ""}</form>`).join("")}</section>` : "";
+      ${v.length ? `<ul class="wa-list">${v.map((x) => `<li><span>${esc(x)}</span>${cmd("✓", `[list remove ${k}] ${x}`, ` aria-label="Tick off ${esc(x)}"`)}</li>`).join("")}</ul>` : ""}
+      <form class="wa-add" data-wa-list="${esc(k)}" autocomplete="off"><input placeholder="Add to ${esc(k)}" aria-label="Add to the ${esc(k)} list" maxlength="80"${busy}><button class="btn" type="submit"${busy}>Add</button>${v.length > 1 ? `<button class="btn" type="button" data-wa-cmd="[list clear ${esc(k)}]" data-wa-sure="Clear the ${esc(k)} list?"${busy}>Clear</button>` : ""}</form>`).join("")}</section>` : "";
   // TV: the same commands as by voice
   const tv = st.tv && st.tv.set ? `<section class="panel"><div class="panel-head"><h3>TV</h3><span class="pill ${st.tv.on ? "ok" : "idle"}"><span class="dot"></span>${st.tv.on ? "on" : "off"}</span></div>
-      ${st.tv.paired ? `<div class="wa-do">${cmd(st.tv.on ? "Turn off" : "Turn on", st.tv.on ? "turn the TV off" : "turn the TV on")}${cmd("Vol −", "TV volume down")}${cmd("Vol +", "TV volume up")}${cmd("Mute", "mute the TV")}${cmd("Home", "go home on the TV")}${(st.tv.apps || []).filter((a) => typeof a === "string").map((a) => cmd(esc(a), `open ${a} on the TV`)).join("")}</div>`
+      ${st.tv.paired ? `<div class="wa-do">${cmd(st.tv.on ? "Turn off" : "Turn on", st.tv.on ? "turn the TV off" : "turn the TV on")}${cmd("Vol −", "TV volume down")}${cmd("Vol +", "TV volume up")}${cmd("Mute", "mute the TV")}${cmd("Home", "go home on the TV")}${(Array.isArray(st.tv.apps) ? st.tv.apps : []).filter((a) => typeof a === "string").map((a) => cmd(esc(a), `open ${a} on the TV`)).join("")}</div>`
         : `<p class="note">Not paired yet. Say “Wattson, pair with the TV” and press Allow on the TV.</p>`}</section>` : "";
   const cur = d.item ? d.item.id : null;
   const hist = d.history.length > 1 ? `<section class="panel"><div class="panel-head"><h3>Pulled up earlier</h3><span class="meta num">${d.history.length}</span></div>
@@ -2839,7 +2843,7 @@ function renderWattsonHome(v) {
   const rows = [];
   if (v.latest) rows.push(`<div class="row"><a href="#wattson">${esc(v.latest.name)}</a><span class="note">${esc(v.latest.project_name || v.latest.project)} · ${esc(waAgo(v.latest.at))}</span></div>`);
   for (const t of v.next || []) rows.push(`<div class="row"><span>${esc(t.text.replace(/^(the|a) /, ""))}</span><span class="note num">${esc(t.due - Date.now() / 1000 < 3 * 3600 ? waLeft(t.due) : waClock(t.due))}</span></div>`);
-  if (v.claude && v.claude.calls != null) rows.push(`<div class="row"><span>Claude calls today</span><span class="note num">${v.claude.calls}${v.claude.cap ? ` / ${v.claude.cap}` : ""}</span></div>`);
+  if (v.claude && v.claude.calls != null) rows.push(`<div class="row"><span>Claude calls today</span><span class="note num">${Number(v.claude.calls) || 0}${Number(v.claude.cap) ? ` / ${Number(v.claude.cap)}` : ""}</span></div>`);
   $("wa-home").innerHTML = rows.length ? rows.join("") : `<p class="note">Say “hey Wattson, pull up …” to show a project file here.</p>`;
 }
 
@@ -3053,7 +3057,7 @@ const waSideDraw = () => { if ($("wa-side") && WA.last) $("wa-side").innerHTML =
 // a panel button or list form: Wattson gets the sentence you would say, and answers in text only
 function waCmd(text) {
   if (TALK.state !== "idle") return;
-  TALK.heard = text; talkSend({ text, quiet: true }); waSideDraw();
+  TALK.heard = text.replace(/^\[list (add|remove|clear) ([^\]]+)\] ?/, (m, op, l) => `${op} (${l} list): `); talkSend({ text, quiet: true }); waSideDraw();
 }
 document.addEventListener("click", (e) => {
   const cb = e.target.closest("[data-wa-cmd]");
@@ -3066,7 +3070,7 @@ document.addEventListener("submit", (e) => {
   if (e.target.dataset.waList) {
     e.preventDefault();
     const v = e.target.querySelector("input").value.trim().replace(/\s+/g, " ");
-    if (v) { e.target.querySelector("input").value = ""; waCmd(`add ${v} to the ${e.target.dataset.waList} list`); }
+    if (v) { e.target.querySelector("input").value = ""; waCmd(`[list add ${e.target.dataset.waList}] ${v}`); }
     return;
   }
   if (e.target.id !== "wa-type") return;

@@ -1491,6 +1491,8 @@ def wattson_ask(body, phone=False):
         req["at"] = time.time()
         if phone or (body.get("quiet") is True and "text" in req):
             req["phone"] = True   # Wattson skips making his voice: the phone reads the text out (and a panel button needs no voice)
+            if not phone:
+                req["quiet"] = True   # a panel button: Wattson doesn't count it as something asked
         _ask["queue"] = [q for q in _ask["queue"] if time.time() - q["at"] < 60][-4:] + [req]
         _ask_cv.notify_all()
     return {"ok": True, "id": req["id"]}
@@ -1559,12 +1561,35 @@ def immich_open(path, headers=None):
     return urllib.request.urlopen(req, timeout=30)
 
 
+def _wattson_panels(body):
+    """The three panel dicts, rebuilt value by value: numbers as ints, text as short strings. Whoever holds
+    VOICE_TOKEN can post here, and the page must never be handed anything it would show as markup."""
+    def num(v):
+        return max(0, min(int(v), 10 ** 6)) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+    def text(v, n=80):
+        return v[:n] if isinstance(v, str) else None
+    out = {}
+    cl = body.get("claude")
+    if isinstance(cl, dict):
+        days = [{"day": d["day"], **{k: num(d.get(k)) for k in ("heard", "claude", "saved", "learned", "calls")}}
+                for d in (cl.get("days") if isinstance(cl.get("days"), list) else [])[:14]
+                if isinstance(d, dict) and isinstance(d.get("day"), str) and re.fullmatch(r"\d{4}-\d\d-\d\d", d["day"])]
+        out["claude"] = {"calls": num(cl.get("calls")), "cap": num(cl.get("cap")), "days": days}
+    ls = body.get("lists")
+    if isinstance(ls, dict):
+        out["lists"] = {k[:30]: [t for t in (text(x) for x in v[:100]) if t]
+                        for k, v in list(ls.items())[:12] if isinstance(k, str) and isinstance(v, list)}
+    tv = body.get("tv")
+    if isinstance(tv, dict):
+        out["tv"] = {"set": tv.get("set") is True, "paired": tv.get("paired") is True, "on": tv.get("on") is True,
+                     "apps": [t for t in (text(a, 30) for a in (tv.get("apps") if isinstance(tv.get("apps"), list) else [])[:12]) if t]}
+    return out
+
+
 def wattson_state(body):
     keep = {k: body.get(k)[:100] for k in ("timers", "schedules", "recent", "notes") if isinstance(body.get(k), list)}
-    for k in ("claude", "lists", "tv"):   # Claude use, his lists, the TV: small dicts, shown as panels on the tab
-        v = body.get(k)
-        if isinstance(v, dict) and len(json.dumps(v)) < 30000:
-            keep[k] = v
+    keep.update(_wattson_panels(body))   # Claude use, his lists, the TV: shown as panels on the tab
     keep["at"] = time.time()
     with _wattson_lock:
         WATTSON["state"] = keep
