@@ -30,11 +30,11 @@ every 30 s, so a restart empties the tab only until then (pulled-up files are go
                             {kind: "photos", title, assets: [{id, type, taken, city, duration, ...}]} (Immich)
   GET  /api/wattson/photo/<id>?size=thumbnail|preview   GET /api/wattson/video/<id>   Immich thumbnails and video,
                             fetched with IMMICH_API_KEY, only for assets in something Wattson showed
-  POST /api/wattson/state   (VOICE_TOKEN) {timers, schedules, recent}
+  POST /api/wattson/state   (VOICE_TOKEN) {timers, schedules, recent, notes, claude, lists, tv}
   GET  /api/wattson         the shown item (?id= one from the history), the history, the state
   GET  /api/wattson/version {version, shown, latest, next}: polled by the page every few seconds
   Talking to Wattson from the page (the phone's microphone, or typed):
-  POST /api/wattson/ask     {audio: base64 16 kHz mono int16} or {text}  -> {id}   (dashboard session)
+  POST /api/wattson/ask     {audio: base64 16 kHz mono int16} or {text} (+ quiet: true = no voice back)  -> {id}   (dashboard session)
   GET  /api/wattson/reply/<id>   waits up to 25 s: {heard, said, audio (WAV, base64)} or {pending: true}
   GET  /api/wattson/inbox   (VOICE_TOKEN) Wattson waits here up to 25 s for the next request
   POST /api/wattson/reply   (VOICE_TOKEN) {id, heard, said, audio}
@@ -1489,8 +1489,8 @@ def wattson_ask(body, phone=False):
             return {"error": "Wattson isn't connected to the dashboard right now."}
         req["id"] = secrets.token_hex(6)
         req["at"] = time.time()
-        if phone:
-            req["phone"] = True   # Wattson skips making his voice: the phone reads the text out
+        if phone or (body.get("quiet") is True and "text" in req):
+            req["phone"] = True   # Wattson skips making his voice: the phone reads the text out (and a panel button needs no voice)
         _ask["queue"] = [q for q in _ask["queue"] if time.time() - q["at"] < 60][-4:] + [req]
         _ask_cv.notify_all()
     return {"ok": True, "id": req["id"]}
@@ -1561,6 +1561,10 @@ def immich_open(path, headers=None):
 
 def wattson_state(body):
     keep = {k: body.get(k)[:100] for k in ("timers", "schedules", "recent", "notes") if isinstance(body.get(k), list)}
+    for k in ("claude", "lists", "tv"):   # Claude use, his lists, the TV: small dicts, shown as panels on the tab
+        v = body.get(k)
+        if isinstance(v, dict) and len(json.dumps(v)) < 30000:
+            keep[k] = v
     keep["at"] = time.time()
     with _wattson_lock:
         WATTSON["state"] = keep
@@ -1586,7 +1590,9 @@ def wattson_version():
     now = time.time()
     nxt = sorted((t for t in state.get("timers") or [] if isinstance(t, dict) and (t.get("due") or 0) > now - 60),
                  key=lambda t: t.get("due") or 0)[:2]
-    return {"version": WATTSON["version"], "latest": latest, "next": nxt, "connected": bool(state) and now - state.get("at", 0) < 90}
+    cl = state.get("claude") if isinstance(state.get("claude"), dict) else None
+    return {"version": WATTSON["version"], "latest": latest, "next": nxt, "connected": bool(state) and now - state.get("at", 0) < 90,
+            "claude": {"calls": cl.get("calls"), "cap": cl.get("cap")} if cl else None}
 
 
 def section(errors, name, fn, default=None):

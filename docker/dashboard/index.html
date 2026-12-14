@@ -404,6 +404,18 @@ a.ev:hover strong { color: var(--accent); }
 .wa-chat li { display: block; }
 .wa-chat .said { color: var(--muted); margin-top: 2px; }
 .wa-chat time { float: right; color: var(--faint); font-size: 11.5px; margin-left: 8px; }
+.wa-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 12px; }
+.wa-week div { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); min-width: 0; }
+.wa-week .col { width: 100%; height: 44px; display: flex; align-items: flex-end; background: none; }
+.wa-week .col i { display: block; width: 100%; min-height: 2px; border-radius: 3px 3px 0 0; background: var(--accent); }
+.wa-week .col i.none { background: var(--track); }
+.wa-week b { font-weight: 500; color: var(--fg); font-family: var(--font-data); }
+.wa-do { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.wa-add { display: flex; gap: 6px; margin-top: 8px; min-width: 0; }
+.wa-add input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; }
+.wa-list .chip { flex: none; }
+.wa-sub { display: flex; justify-content: space-between; align-items: baseline; margin: 14px 0 0; font-size: 12px; color: var(--muted); text-transform: capitalize; }
+.wa-sub:first-of-type { margin-top: 4px; }
 .wa-home .row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 4px 0; min-width: 0; }
 .wa-home .row a { font-family: var(--font-data); font-size: 12.5px; overflow-wrap: anywhere; }
 @media (max-width: 700px) { .code { font-size: 11.5px; max-height: calc(100vh - 230px); } .code .ln { width: 3.6em; padding-right: 8px; } }
@@ -2760,10 +2772,34 @@ function waSide(d) {
   const notes = (st.notes || []).filter((n) => n && typeof n.text === "string");
   const nt = notes.length ? `<ul class="wa-list">${notes.map((n) => `<li><span>${esc(n.text)}</span><span class="num">${n.at ? esc(waAgo(n.at)) : ""}</span></li>`).join("")}</ul>`
     : `<p class="empty">Nothing yet. “Hey Wattson, remember that the spare key is in the blue drawer.”</p>`;
+  const busy = TALK.state !== "idle" ? " disabled" : "";
+  const cmd = (label, say, extra = "") => `<button class="chip" type="button" data-wa-cmd="${esc(say)}"${extra}${busy}>${label}</button>`;
+  // Claude use: today's calls against the daily cap, and how much he handled on his own
+  const cl = st.claude, days = (cl && cl.days) || [], today = days[days.length - 1] || {};
+  let claude = "";
+  if (cl) {
+    const pct = cl.cap ? 100 * cl.calls / cl.cap : 0, top = Math.max(1, ...days.map((x) => x.calls || 0));
+    const own = Math.max(0, (today.heard || 0) - (today.claude || 0));
+    const how = [today.learned ? `${today.learned} by the phrasing matcher` : "", today.saved ? `${today.saved} from saved answers` : ""].filter(Boolean).join(", ");
+    claude = `<section class="panel"><div class="panel-head"><h3>Claude use</h3><span class="meta num">${cl.calls}${cl.cap ? ` / ${cl.cap}` : ""} calls today</span></div>
+      ${cl.cap ? `<div class="bar"><i class="${level(pct, 60, 90)}" style="width:${Math.max(cl.calls ? 2 : 0, Math.min(100, pct))}%"></i></div>` : ""}
+      <p class="note" style="margin-top:8px">${today.heard ? `${today.heard} thing${today.heard === 1 ? "" : "s"} asked today, ${own} handled without Claude${how ? ` (${how})` : ""}.` : "Nothing asked yet today."}</p>
+      <div class="wa-week">${days.map((x) => `<div title="${esc(x.day)}: ${x.calls} calls, ${x.heard} asked"><span class="col"><i class="${x.calls ? "" : "none"}" style="height:${x.calls ? Math.max(6, 100 * x.calls / top) : 0}%"></i></span><b>${x.calls}</b>${esc(new Date(x.day + "T12:00").toLocaleDateString([], { weekday: "narrow" }))}</div>`).join("")}</div></section>`;
+  }
+  // Lists: tick things off, add by typing. Each button sends Wattson the sentence you would say
+  const all = { shopping: [], "to-do": [], ...(st.lists || {}) };
+  const lists = st.lists ? `<section class="panel"><div class="panel-head"><h3>Lists</h3></div>${Object.entries(all).filter(([k, v]) => v.length || k === "shopping" || k === "to-do").map(([k, v]) => `
+      <div class="wa-sub"><span>${esc(k)}</span>${v.length ? `<span class="num">${v.length}</span>` : ""}</div>
+      ${v.length ? `<ul class="wa-list">${v.map((x) => `<li><span>${esc(x)}</span>${cmd("✓", `take ${x} off the ${k} list`, ` aria-label="Tick off ${esc(x)}"`)}</li>`).join("")}</ul>` : ""}
+      <form class="wa-add" data-wa-list="${esc(k)}" autocomplete="off"><input placeholder="Add to ${esc(k)}" aria-label="Add to the ${esc(k)} list" maxlength="80"${busy}><button class="btn" type="submit"${busy}>Add</button>${v.length > 1 ? `<button class="btn" type="button" data-wa-cmd="clear the ${esc(k)} list" data-wa-sure="Clear the ${esc(k)} list?"${busy}>Clear</button>` : ""}</form>`).join("")}</section>` : "";
+  // TV: the same commands as by voice
+  const tv = st.tv && st.tv.set ? `<section class="panel"><div class="panel-head"><h3>TV</h3><span class="pill ${st.tv.on ? "ok" : "idle"}"><span class="dot"></span>${st.tv.on ? "on" : "off"}</span></div>
+      ${st.tv.paired ? `<div class="wa-do">${cmd(st.tv.on ? "Turn off" : "Turn on", st.tv.on ? "turn the TV off" : "turn the TV on")}${cmd("Vol −", "TV volume down")}${cmd("Vol +", "TV volume up")}${cmd("Mute", "mute the TV")}${cmd("Home", "go home on the TV")}${(st.tv.apps || []).filter((a) => typeof a === "string").map((a) => cmd(esc(a), `open ${a}`)).join("")}</div>`
+        : `<p class="note">Not paired yet. Say “Wattson, pair with the TV” and press Allow on the TV.</p>`}</section>` : "";
   const cur = d.item ? d.item.id : null;
   const hist = d.history.length > 1 ? `<section class="panel"><div class="panel-head"><h3>Pulled up earlier</h3><span class="meta num">${d.history.length}</span></div>
     <ul class="wa-list">${d.history.map((h) => `<li${h.id === cur ? ' aria-current="true"' : ""}><a href="#wattson-${esc(h.id)}">${esc(h.name)}</a><span class="num">${esc(h.kind === "photos" ? h.path : h.project_name || h.project)} · ${esc(waAgo(h.at))}</span></li>`).join("")}</ul></section>` : "";
-  return `<section class="panel"><div class="panel-head"><h3>Timers and reminders</h3></div>${tl}</section>
+  return `${claude}${lists}${tv}<section class="panel"><div class="panel-head"><h3>Timers and reminders</h3></div>${tl}</section>
     <section class="panel"><div class="panel-head"><h3>Light schedules</h3></div>${sc}</section>
     <section class="panel"><div class="panel-head"><h3>Notes</h3>${notes.length ? `<span class="meta num">${notes.length}</span>` : ""}</div>${nt}</section>
     <section class="panel"><div class="panel-head"><h3>Recent</h3></div>${rc}</section>${hist}`;
@@ -2774,8 +2810,10 @@ function renderWattson(d, quiet) {
   const st = d.state, live = st && Date.now() / 1000 - st.at < 90;
   const pill = live ? `<span class="health ok"><span class="dot"></span>listening</span>` : `<span class="health bad"><span class="dot"></span>not connected</span>`;
   const itemId = d.item ? d.item.id : null;
+  WA.last = d;
   if (quiet && WA.itemId === itemId && $("wa-side")) {   // same file: only the side panels change, so the scroll stays put
-    $("wa-side").innerHTML = waSide(d);
+    const typing = document.activeElement && document.activeElement.closest("#wa-side .wa-add") && document.activeElement.value;
+    if (!typing) $("wa-side").innerHTML = waSide(d);   // not under someone typing a list item
     $("wa-pill").innerHTML = pill;
     return;
   }
@@ -2801,6 +2839,7 @@ function renderWattsonHome(v) {
   const rows = [];
   if (v.latest) rows.push(`<div class="row"><a href="#wattson">${esc(v.latest.name)}</a><span class="note">${esc(v.latest.project_name || v.latest.project)} · ${esc(waAgo(v.latest.at))}</span></div>`);
   for (const t of v.next || []) rows.push(`<div class="row"><span>${esc(t.text.replace(/^(the|a) /, ""))}</span><span class="note num">${esc(t.due - Date.now() / 1000 < 3 * 3600 ? waLeft(t.due) : waClock(t.due))}</span></div>`);
+  if (v.claude && v.claude.calls != null) rows.push(`<div class="row"><span>Claude calls today</span><span class="note num">${v.claude.calls}${v.claude.cap ? ` / ${v.claude.cap}` : ""}</span></div>`);
   $("wa-home").innerHTML = rows.length ? rows.join("") : `<p class="note">Say “hey Wattson, pull up …” to show a project file here.</p>`;
 }
 
@@ -3008,13 +3047,28 @@ async function talkSend(body) {
   } catch (e) { TALK.err = e.message; }
   TALK.state = "idle"; talkDraw();
   pollWattson();   // a file or photos it pulled up show straight away
+  if (body.quiet) { waSideDraw(); setTimeout(() => { if (current && current.type === "wattson") loadDetail(true); }, 1500); }   // Wattson sends the new list / TV state a moment later
+}
+const waSideDraw = () => { if ($("wa-side") && WA.last) $("wa-side").innerHTML = waSide(WA.last); };
+// a panel button or list form: Wattson gets the sentence you would say, and answers in text only
+function waCmd(text) {
+  if (TALK.state !== "idle") return;
+  TALK.heard = text; talkSend({ text, quiet: true }); waSideDraw();
 }
 document.addEventListener("click", (e) => {
+  const cb = e.target.closest("[data-wa-cmd]");
+  if (cb) { if (!cb.dataset.waSure || confirm(cb.dataset.waSure)) waCmd(cb.dataset.waCmd); return; }
   if (e.target.closest("#wa-mic")) { if (TALK.state === "rec") micStop(true); else if (TALK.state === "idle") micStart(); return; }
   const zb = e.target.closest("[data-wa-zoom]");
   if (zb && waZoom) { const k = zb.dataset.waZoom; if (k === "fit") waZoom.fit(); else if (k === "full") { const b = $("wa-pic"); (b.requestFullscreen ? b.requestFullscreen() : Promise.reject()).catch(() => {}); } else waZoom.zoom(+k); }
 });
 document.addEventListener("submit", (e) => {
+  if (e.target.dataset.waList) {
+    e.preventDefault();
+    const v = e.target.querySelector("input").value.trim().replace(/\s+/g, " ");
+    if (v) { e.target.querySelector("input").value = ""; waCmd(`add ${v} to the ${e.target.dataset.waList} list`); }
+    return;
+  }
   if (e.target.id !== "wa-type") return;
   e.preventDefault();
   const t = $("wa-text").value.trim(); if (!t || TALK.state !== "idle") return;
