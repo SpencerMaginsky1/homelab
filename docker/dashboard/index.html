@@ -2762,7 +2762,7 @@ function waSide(d) {
   const timers = (st.timers || []).filter((t) => t.due > now - 60);
   const kindName = { timer: "timer", reminder: "reminder", lights: "lights" };
   const tl = timers.length ? `<ul class="wa-list">${timers.map((t) => `<li><span>${esc(t.text.replace(/^(the|a) /, ""))}<span class="note"> · ${esc(kindName[t.kind] || t.kind)}</span></span>
-      <span class="num" data-due="${t.due}">${t.due - now < 3 * 3600 ? waLeft(t.due) : esc(waClock(t.due))}</span></li>`).join("")}</ul>`
+      <span class="num" data-due="${esc(t.due)}">${t.due - now < 3 * 3600 ? waLeft(t.due) : esc(waClock(t.due))}</span></li>`).join("")}</ul>`
     : `<p class="empty">None running. “Hey Wattson, set a timer for 10 minutes.”</p>`;
   const sc = (st.schedules || []).length ? `<ul class="wa-list">${st.schedules.map((s) => `<li><span>${esc(s.text)}</span>
       <span class="num">${s.next ? esc(waClock(s.next)) : ""}</span></li>`).join("")}</ul>` : `<p class="empty">No light schedules.</p>`;

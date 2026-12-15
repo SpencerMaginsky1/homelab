@@ -1588,7 +1588,19 @@ def _wattson_panels(body):
 
 
 def wattson_state(body):
-    keep = {k: body.get(k)[:100] for k in ("timers", "schedules", "recent", "notes") if isinstance(body.get(k), list)}
+    def plain(row):   # flat rows of short text and numbers only; "due" and "at" must be numbers
+        if not isinstance(row, dict):
+            return None
+        out = {str(k)[:30]: (v[:300] if isinstance(v, str) else v) for k, v in list(row.items())[:20]
+               if v is None or isinstance(v, (str, int, float, bool))}
+        num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+        if ("due" in row and not num(row["due"])) or (row.get("at") is not None and not num(row["at"])):
+            return None
+        if "text" in row and not isinstance(row.get("text"), str):
+            return None
+        return out
+    keep = {k: [r for r in map(plain, body.get(k)[:100]) if r is not None]
+            for k in ("timers", "schedules", "recent", "notes") if isinstance(body.get(k), list)}
     keep.update(_wattson_panels(body))   # Claude use, his lists, the TV: shown as panels on the tab
     keep["at"] = time.time()
     with _wattson_lock:
@@ -1995,7 +2007,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(415, {"error": "JSON only."})  # plain cross-site form posts can't set this
         voice_post = p in VOICE_POSTS and self.voice_ok()
         try:
-            size = int(self.headers.get("Content-Length") or 0)
+            size = max(0, int(self.headers.get("Content-Length") or 0))   # -1 would read until the client hangs up
             cap = (WATTSON_IMAGE + 4 * WATTSON_TEXT if voice_post   # a picture + an SVG's escaped source
                    else ASK_AUDIO + 1000 if p == "/api/wattson/ask" and self.dash_ok() else 4096)
             if voice_post and size > cap:
