@@ -44,6 +44,16 @@ button.rec { background:var(--bad); border-color:var(--bad); color:#fff; font-we
 .help { color:var(--muted); font-size:14px; } .help kbd { border:1px solid var(--line); border-radius:4px; padding:0 5px; background:var(--sunk); }
 a { color:var(--accent); }
 [hidden] { display:none !important; }
+main { padding-left:max(16px, env(safe-area-inset-left)); padding-right:max(16px, env(safe-area-inset-right)); }
+@media (hover: none) { .keys { display:none; } }          /* a phone: no keyboard to explain */
+@media (max-width: 560px) {
+  main { padding-top:12px; }
+  .controls { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
+  .controls button.rec { grid-column:1 / -1; min-height:64px; font-size:20px; }
+  .controls label { grid-column:1 / -1; justify-content:center; }
+  .line { min-height:3.9em; }
+  select { width:100%; }
+}
 </style>
 </head>
 <body>
@@ -61,6 +71,7 @@ a { color:var(--accent); }
       <button id="allow">Allow the microphone</button>
     </div>
     <div class="sets" id="sets"></div>
+    <button id="choose" hidden>Choose another set</button>
   </div>
 
   <div class="card" id="session" hidden>
@@ -71,7 +82,7 @@ a { color:var(--accent); }
     <div class="line" id="text"></div>
     <div class="meter"><i id="lvl"></i></div>
     <div class="timer"><i id="time"></i></div>
-    <div class="row">
+    <div class="row controls">
       <button class="rec" id="go">Record</button>
       <button id="redo" title="Take back the last take and say it again">Redo last</button>
       <button id="prev">Back</button>
@@ -79,15 +90,17 @@ a { color:var(--accent); }
       <label class="row" style="gap:6px"><input type="checkbox" id="auto" checked> Keep going</label>
     </div>
     <p class="msg" id="msg"></p>
-    <p class="help"><kbd>Space</kbd> record / stop early, <kbd>R</kbd> redo last, <kbd>←</kbd> <kbd>→</kbd> back / skip.
-      A take stops by itself after the line's time. With "Keep going", the next line starts a moment after each take.</p>
+    <p class="help keys"><kbd>Space</kbd> record / stop early, <kbd>R</kbd> redo last, <kbd>←</kbd> <kbd>→</kbd> back / skip.
+      </p>
+    <p class="help">A take stops by itself after the line's time (tap again to stop early). With "Keep going", the next
+      line starts a moment after each take. The microphone stays open while you record and lets go after two quiet minutes.</p>
   </div>
 </main>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
 const S = { sets: [], set: null, seconds: 6, lines: [], i: 0, saved: [], state: "idle", stream: null, ctx: null, node: null,
-            chunks: [], t0: 0, peak: 0, timer: null, nextTimer: null };
+            chunks: [], t0: 0, peak: 0, timer: null, nextTimer: null, idle: null, wake: null };
 
 function problem(html) { const p = $("problem"); p.innerHTML = html; p.hidden = !html; }
 function msg(text, kind) { const m = $("msg"); m.textContent = text || ""; m.className = "msg" + (kind ? " " + kind : ""); }
@@ -133,7 +146,8 @@ async function openSet(n) {
   catch (e) { return failed(e); }
   S.i = Math.max(0, S.lines.findIndex((l) => !l.done));   // carry on where the last session stopped
   if (S.lines.every((l) => l.done)) S.i = 0;
-  $("session").hidden = false; msg(""); show(); loadSets();
+  $("session").hidden = false; msg(""); show(); loadSets(); history.replaceState(null, "", "#set=" + n);
+  $("sets").hidden = true; $("choose").hidden = false;   // the line, not the list, on a small screen
   $("session").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 function show() {
@@ -145,8 +159,8 @@ function show() {
   $("count").textContent = `Set ${S.set}: line ${S.i + 1} of ${S.lines.length}`;
   $("prev").disabled = S.i === 0; $("next").disabled = S.i >= S.lines.length - 1;
   $("redo").disabled = !S.saved.length || S.state !== "idle";
-  $("go").textContent = S.state === "rec" ? "Stop" : S.state === "busy" ? "Saving..." : "Record";
-  $("go").disabled = S.state === "busy";
+  $("go").textContent = S.state === "rec" ? "Stop" : S.state === "busy" ? "Saving..." : S.state === "opening" ? "Opening the mic..." : "Record";
+  $("go").disabled = S.state === "busy" || S.state === "opening";
 }
 
 // ---- microphone
@@ -166,29 +180,55 @@ async function allow() {
   catch { return problem("The microphone wasn't allowed. Allow it for this site in the browser's settings, then reload."); }
   $("allow").hidden = true; problem(""); await devices();
 }
-async function start() {
-  if (S.state !== "idle") return;
-  stopNext(); msg("");
+// One microphone for the session, opened on a tap: a phone (iPhone Safari) only lets a page start sound from a tap,
+// so "Keep going" (the next take starts on a timer) needs it already open. Let go after IDLE_MS with no take.
+const IDLE_MS = 120000;
+async function openMic() {
+  if (S.stream && S.stream.active && S.ctx && S.ctx.state !== "closed") { if (S.ctx.state === "suspended") await S.ctx.resume(); return true; }
   const id = $("mic").value;
+  S.ctx = new (window.AudioContext || window.webkitAudioContext)();   // made during the tap, before any await
+  const resumed = S.ctx.resume();
   try {
     // raw, as the room mic hears him: no echo cancelling, noise removal or automatic gain
     S.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: id ? { exact: id } : undefined, channelCount: 1,
       echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-  } catch (e) { return msg("The microphone couldn't be opened: " + e.message, "bad"); }
+  } catch (e) { closeMic(); msg("The microphone couldn't be opened: " + e.message, "bad"); return false; }
+  await resumed;
   $("allow").hidden = true;
-  S.ctx = new (window.AudioContext || window.webkitAudioContext)();
   const src = S.ctx.createMediaStreamSource(S.stream);
   S.node = S.ctx.createScriptProcessor(4096, 1, 1);
-  S.chunks = []; S.t0 = Date.now(); S.peak = 0;
   S.node.onaudioprocess = (e) => {
-    if (S.state !== "rec") return;
-    const d = e.inputBuffer.getChannelData(0); S.chunks.push(new Float32Array(d));
+    const d = e.inputBuffer.getChannelData(0);
     let sum = 0, pk = 0; for (let i = 0; i < d.length; i++) { sum += d[i] * d[i]; pk = Math.max(pk, Math.abs(d[i])); }
-    S.peak = Math.max(S.peak, pk);
     $("lvl").style.width = Math.min(100, Math.sqrt(sum / d.length) * 600).toFixed(0) + "%";
     $("lvl").style.background = pk > 0.98 ? "var(--bad)" : "var(--ok)";
+    if (S.state !== "rec") return;
+    S.chunks.push(new Float32Array(d)); S.peak = Math.max(S.peak, pk);
   };
   src.connect(S.node); S.node.connect(S.ctx.destination);
+  devices().catch(() => {});   // the names show once the mic is allowed
+  return true;
+}
+function closeMic() {
+  try { S.node && S.node.disconnect(); } catch {}
+  try { S.stream && S.stream.getTracks().forEach((t) => t.stop()); } catch {}
+  try { S.ctx && S.ctx.state !== "closed" && S.ctx.close(); } catch {}
+  S.node = S.stream = S.ctx = null; $("lvl").style.width = "0";
+  releaseWake();
+}
+function idleLater() { clearTimeout(S.idle); S.idle = setTimeout(() => { if (S.state === "idle") closeMic(); }, IDLE_MS); }
+async function keepAwake() {   // the phone's screen stays on while he records (where the browser allows it)
+  try { if ("wakeLock" in navigator && !S.wake) { S.wake = await navigator.wakeLock.request("screen"); S.wake.onrelease = () => { S.wake = null; }; } } catch {}
+}
+function releaseWake() { try { S.wake && S.wake.release(); } catch {} S.wake = null; }
+async function start() {
+  if (S.state !== "idle") return;
+  stopNext(); msg(""); clearTimeout(S.idle);
+  S.state = "opening"; show();
+  const ok = await openMic();
+  if (!ok) { S.state = "idle"; return show(); }
+  keepAwake();
+  S.chunks = []; S.peak = 0; S.t0 = Date.now();
   S.state = "rec"; show();
   const ms = S.seconds * 1000;
   S.timer = setInterval(() => {
@@ -198,10 +238,9 @@ async function start() {
 }
 function stop(keep) {
   if (S.state !== "rec") return;
-  clearInterval(S.timer); $("time").style.width = "0"; $("lvl").style.width = "0";
+  clearInterval(S.timer); $("time").style.width = "0";
   const rate = S.ctx.sampleRate, chunks = S.chunks;
-  try { S.node.disconnect(); S.stream.getTracks().forEach((t) => t.stop()); S.ctx.close(); } catch {}
-  S.state = "idle";
+  S.chunks = []; S.state = "idle"; idleLater();
   if (!keep) return show();
   const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n); let o = 0;
   for (const c of chunks) { all.set(c, o); o += c.length; }
@@ -226,7 +265,7 @@ async function save(take, clipped) {
     if (S.i === at && S.i < S.lines.length - 1) { S.i++; if ($("auto").checked) S.nextTimer = setTimeout(start, 1200); }
     else if (S.i === S.lines.length - 1) { msg("That's the whole set. Thank you!", "ok"); loadSets(); }
   } catch (e) { S.state = "idle"; failed(e); }
-  show();
+  idleLater(); show();
 }
 async function redo() {
   if (S.state !== "idle" || !S.saved.length) return;
@@ -240,7 +279,9 @@ function stopNext() { clearTimeout(S.nextTimer); S.nextTimer = null; }
 function move(d) { if (S.state !== "idle") return; stopNext(); S.i = Math.max(0, Math.min(S.lines.length - 1, S.i + d)); msg(""); show(); }
 
 $("allow").onclick = allow;
-$("mic").onchange = () => localStorage.setItem("record-mic", $("mic").value);
+$("choose").onclick = () => { $("sets").hidden = false; $("choose").hidden = true; };
+$("mic").onchange = () => { localStorage.setItem("record-mic", $("mic").value); if (S.state === "idle") closeMic(); };
+document.addEventListener("visibilitychange", () => { if (document.hidden && S.state === "rec") stop(false); if (document.hidden) { stopNext(); closeMic(); } });
 $("go").onclick = () => (S.state === "rec" ? stop(true) : start());
 $("redo").onclick = redo; $("prev").onclick = () => move(-1); $("next").onclick = () => move(1);
 $("auto").onchange = () => { if (!$("auto").checked) stopNext(); };
@@ -252,7 +293,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft") move(-1);
 });
 if (navigator.mediaDevices?.enumerateDevices) devices().then(() => { if ([...$("mic").options].some((o) => o.textContent !== "Default microphone" && o.textContent !== "Microphone")) $("allow").hidden = true; }).catch(() => {});
-loadSets();
+loadSets().then(() => { const m = location.hash.match(/^#set=(\d+)$/); if (m) openSet(+m[1]); });   // /record#set=7
 </script>
 </body>
 </html>
