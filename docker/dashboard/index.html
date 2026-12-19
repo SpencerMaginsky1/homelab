@@ -2991,7 +2991,8 @@ function talkHTML() {
   return `<section class="panel wa-talk" id="wa-talk">
     <button class="wa-mic${TALK.state === "rec" ? " on" : TALK.state === "busy" ? " busy" : ""}" type="button" id="wa-mic" aria-label="${label}" title="${label}">${MIC_ICON}</button>
     <form id="wa-type" autocomplete="off"><input id="wa-text" placeholder="Or type: turn on the desk lamp" aria-label="Type to Wattson"${TALK.state === "busy" ? " disabled" : ""}><button class="btn" type="submit"${TALK.state === "busy" ? " disabled" : ""}>Send</button></form>
-    <div class="said" id="wa-said">${said}</div></section>`;
+    <div class="said" id="wa-said">${said}</div>
+    <a class="btn" href="/record" title="Read Wattson's training lines out loud, one by one, to teach his hearing your voice">Record lines for Wattson</a></section>`;
 }
 const talkDraw = () => { const t = $("wa-talk"); if (t) t.outerHTML = talkHTML(); };
 function unlockAudio() { if (!TALK.player) TALK.player = new Audio(); TALK.player.src = SILENT_WAV; TALK.player.play().catch(() => {}); }

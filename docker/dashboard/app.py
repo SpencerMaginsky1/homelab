@@ -39,6 +39,11 @@ every 30 s, so a restart empties the tab only until then (pulled-up files are go
   GET  /api/wattson/inbox   (VOICE_TOKEN) Wattson waits here up to 25 s for the next request
   POST /api/wattson/reply   (VOICE_TOKEN) {id, heard, said, audio}
   POST /api/wattson/phone   (PHONE_TOKEN, the iPhone Shortcut) {text} -> {said, heard}: asks and waits for the answer
+  POST /api/wattson/record  {op: sets|lines|save|undo, set, index, mic, file, take} -> {id}   (dashboard session)
+                            the Record page (/record, record.html): training lines for Wattson's speech model, read
+                            off the screen and recorded in the browser. Collected like an ask (inbox, then
+                            /api/wattson/reply/<id>, whose "data" carries the answer). The recording goes as "take",
+                            never "audio": Wattson keeps it (core/recorder.py) and never acts on what was said.
                             (up to ~45 s, for web answers); errors come back as {said: "..."} too, so the phone says them
   /ping                    200 while the web server is up (Docker healthcheck)
 Lock screen: every /api/ route except /api/auth/* needs the dashboard password (DASHBOARD_PASSWORD_HASH in
@@ -1476,6 +1481,50 @@ _ask_cv = threading.Condition()
 ASK_AUDIO = 2_000_000             # base64 characters: ~45 s of 16 kHz speech
 
 
+def _queue(req):
+    """Put a request on Wattson's inbox: {ok, id}, or an error when he isn't collecting."""
+    with _ask_cv:
+        if time.time() - _ask["polled"] > 60:
+            return {"error": "Wattson isn't connected to the dashboard right now."}
+        req["id"] = secrets.token_hex(6)
+        req["at"] = time.time()
+        _ask["queue"] = [q for q in _ask["queue"] if time.time() - q["at"] < 60][-4:] + [req]
+        _ask_cv.notify_all()
+    return {"ok": True, "id": req["id"]}
+
+
+def wattson_record(body):
+    """The Record page: one step (list the sets, a set's lines, keep a take, take one back), checked here first."""
+    op = body.get("op")
+    if op not in ("sets", "lines", "save", "undo"):
+        return {"error": "Unknown step."}
+    rec = {"op": op}
+    try:
+        if op in ("lines", "save"):
+            rec["set"] = int(body.get("set"))
+            if not 0 < rec["set"] < 100:
+                raise ValueError
+        if op == "save":
+            rec["index"] = int(body.get("index"))
+            if not 0 <= rec["index"] < 1000:
+                raise ValueError
+    except (TypeError, ValueError):
+        return {"error": "Bad set or line."}
+    req = {"record": rec, "phone": True}   # phone: Wattson makes no voice for it
+    if op == "save":
+        take = body.get("take")
+        if not (isinstance(take, str) and 0 < len(take) <= ASK_AUDIO and re.fullmatch(r"[A-Za-z0-9+/=]+", take)):
+            return {"error": "That recording didn't come through."}
+        req["take"] = take
+        rec["mic"] = _clip(body.get("mic"), 80) or ""
+    if op == "undo":
+        f = str(body.get("file", ""))
+        if not re.fullmatch(r"laptop/(?:wake|other)/\d{1,5}\.wav", f):
+            return {"error": "Not a recorded clip."}
+        rec["file"] = f
+    return _queue(req)
+
+
 def wattson_ask(body, phone=False):
     audio, text = (None, body.get("text")) if phone else (body.get("audio"), body.get("text"))
     if isinstance(audio, str) and audio and len(audio) <= ASK_AUDIO and re.fullmatch(r"[A-Za-z0-9+/=]+", audio):
@@ -1519,8 +1568,10 @@ def wattson_reply_in(body):
     audio = body.get("audio") if isinstance(body.get("audio"), str) and len(body["audio"]) <= 4_000_000 else ""
     with _ask_cv:
         _ask["replies"] = {k: v for k, v in _ask["replies"].items() if time.time() - v["at"] < 300}
+        data = body.get("data") if isinstance(body.get("data"), dict) and len(json.dumps(body["data"])) <= 200_000 else None
         _ask["replies"][rid] = {"at": time.time(), "heard": _clip(body.get("heard"), 500) or "",
-                                "said": _clip(body.get("said"), 2000) or "", "audio": audio}
+                                "said": _clip(body.get("said"), 2000) or "", "audio": audio,
+                                **({"data": data} if data is not None else {})}   # the Record page's answer
         _ask_cv.notify_all()
     return {"ok": True}
 
@@ -1729,6 +1780,7 @@ def event_detail(eid):
 STATIC = {"/favicon.svg": ("favicon.svg", "image/svg+xml"), "/favicon.ico": ("favicon.ico", "image/x-icon"),
           "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"), "/icon-192.png": ("icon-192.png", "image/png"),
           "/icon-512.png": ("icon-512.png", "image/png"), "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+          "/record": ("record.html", "text/html"),   # Wattson's training lines, recorded in the browser (no data in it: the API is locked)
           # xterm.js for the Terminal page, kept in the image (vendor/README) so the page loads no outside code
           "/vendor/xterm.js": ("vendor/xterm.js", "text/javascript"), "/vendor/xterm.css": ("vendor/xterm.css", "text/css"),
           "/vendor/addon-fit.js": ("vendor/addon-fit.js", "text/javascript")}
@@ -2009,7 +2061,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = max(0, int(self.headers.get("Content-Length") or 0))   # -1 would read until the client hangs up
             cap = (WATTSON_IMAGE + 4 * WATTSON_TEXT if voice_post   # a picture + an SVG's escaped source
-                   else ASK_AUDIO + 1000 if p == "/api/wattson/ask" and self.dash_ok() else 4096)
+                   else ASK_AUDIO + 1000 if p in ("/api/wattson/ask", "/api/wattson/record") and self.dash_ok() else 4096)
             if voice_post and size > cap:
                 return self.send(413, {"error": "Too big."})
             body = json.loads(self.rfile.read(min(size, cap)) or b"{}")
@@ -2050,6 +2102,11 @@ class Handler(BaseHTTPRequestHandler):
             res = wattson_ask(body)
             if "error" not in res:
                 log(f"wattson: {'spoken' if body.get('audio') else 'typed'} request from {ip}")
+            return self.send(400 if "error" in res else 200, res)
+        if p == "/api/wattson/record":
+            res = wattson_record(body)
+            if "error" not in res and body.get("op") in ("save", "undo"):
+                log(f"wattson: record page {body.get('op')} from {ip}")
             return self.send(400 if "error" in res else 200, res)
         if p == "/api/auth/active":
             return self.send(200, {"ok": True})
