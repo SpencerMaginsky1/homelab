@@ -41,7 +41,7 @@ SUMMARY = {
     "weather": {"temp": 40, "text": "Clear", "place": "NYC", "next_rain": None},
     "lights": [{"id": f"l{i}", "name": f"Lamp {i}", "host": "h", "online": True, "on": i == 0, "since": None} for i in range(3)],
     "activity": [{"id": f"e{i}", "t": NOW - i * 3.6e6, "sev": "ok", "cat": "backup", "title": f"Event {i}", "body": "Something happened", "src": "x",
-                  "lines": []} for i in range(12)],
+                  "lines": []} for i in range(25)],
 }
 PC_HOME = {"servers-panel", "trains-panel", "lights-panel", "activity-panel"}
 # what Home showed before the sidebar (2026-12-31), top to bottom
@@ -102,7 +102,7 @@ class Layout(unittest.TestCase):
             with self.subTest(width=width):
                 page = self.open(width)
                 self.assertEqual(set(self.cards(page)), PC_HOME)
-                self.assertEqual(page.locator("#feed .ev").count(), 12)
+                self.assertEqual(page.locator("#feed .ev").count(), 12)   # 900 px tall: not the long list
                 self.no_sideways_scroll(page)
 
     def test_pc_sidebar_is_on_the_left_under_the_top_bar(self):
@@ -157,6 +157,22 @@ class Layout(unittest.TestCase):
                 nav, home = self.box(page, ".tabbar"), self.box(page, "#view-home")
                 self.assertLessEqual(nav["x"], 24)
                 self.assertLessEqual(width - home["x"] - home["width"], 24)
+
+    def test_pc_cards_end_as_far_from_the_bottom_as_the_top_bar_starts(self):
+        # as much on it as the real one: ten server links (two rows on a laptop) and a server with a second drive
+        full_size = copy.deepcopy(SUMMARY)
+        full_size["apps"] = [{"name": f"Server app {i}", "glyph": "SA", "port": 8000 + i, "state": "up"} for i in range(10)]
+        full_size["machines"][0]["drives"] = [{"name": "Storage", "used": 9, "total": 7400}]
+        for width, height in ((1440, 900), (1920, 940), (1920, 1080), (2560, 1440), (1366, 600)):   # the last one has to scroll
+            with self.subTest(width=width, height=height):
+                page = self.open(width, height, summary=full_size)
+                full = page.evaluate("document.documentElement.scrollHeight")
+                top = self.box(page, ".top")["y"]
+                for card in ("#lights-panel", "#trains-panel", "#activity-panel"):
+                    b = self.box(page, card)
+                    self.assertAlmostEqual(full - b["y"] - b["height"], top, delta=1, msg=card)
+                if height > 600:
+                    self.assertEqual(full, height)   # fills the screen without needing to scroll
 
     def test_pc_wrapped_links_line_up_under_the_first(self):
         apps = [{"name": f"Server app {i}", "glyph": "SA", "port": 8000 + i, "state": "up"} for i in range(16)]

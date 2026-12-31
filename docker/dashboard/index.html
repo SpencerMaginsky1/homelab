@@ -147,12 +147,15 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 .panel-head a.meta.go { color: var(--accent); font-weight: 600; }
 .stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
+.body { display: contents; }   /* only a PC uses it as a box */
 /* PC (1001px and up): sections in a sidebar under the top bar; Home keeps only servers, trains, lights and activity.
    Below that nothing here applies: tablets get every card on Home, phones also get the bottom tab bar. */
 @media (min-width: 1001px) {
-  .wrap { max-width: none; display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 16px 20px; align-items: start; }
-  .wrap > * { grid-column: 1 / -1; }
-  .wrap > .view { grid-column: 2; }
+  /* at least as tall as the screen, with the same gap below the cards as above the top bar */
+  body { padding-block: 20px; }
+  .wrap { max-width: none; min-height: calc(100vh - 40px); }
+  .body { flex: 1; display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 20px; }
+  .body > .view { grid-column: 2; }
   #uptime-panel, #containers-panel, #mc-panel, #wa-panel, #term-panel { display: none; }
   /* the label has its own column, so links that wrap line up under the first link */
   .launch .group { position: relative; padding-left: 100px; gap: 4px; min-height: 34px; }   /* room for the label before the links load */
@@ -168,13 +171,19 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   #view-detail > .crumb { display: none; }   /* the sidebar already leads back */
 }
 @media (min-width: 1280px) {
-  .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(320px, .85fr); grid-template-rows: auto 1fr;
+  .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(320px, .85fr); grid-template-rows: auto auto; flex: 1;   /* both rows share any spare height */
                grid-template-areas: "servers servers activity" "trains lights activity"; }
   /* as tall as the cards beside it, and the list scrolls inside */
   #activity-panel { contain: size; min-height: 480px; }
+  .machine .spark { flex: 1; } .machine .spark svg { flex: 1 1 40px; min-height: 40px; }
+  .machines { flex: 1; }
+  #tr-home { flex: 1; }
+  .lights { flex: 1; align-content: start; }
   #activity-panel .feed { overflow-y: auto; min-height: 0; margin-right: -8px; padding-right: 8px; }
   #activity-panel .ev { grid-template-columns: 62px 4px minmax(0, 1fr); gap: 8px; }
 }
+@media (min-width: 1280px) { .lights .light { padding: 7px 12px; } }
+@media (min-width: 1700px) and (min-height: 920px) { .lights { grid-auto-rows: 110px; } }   /* same test as tallMQ */
 @media (max-width: 1000px) { .pc-crumb { display: none; } }
 @media (min-width: 1001px) { .link.no-pc { display: none; } }
 .linkcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
@@ -807,7 +816,7 @@ a.rainrow:hover strong { color: var(--accent); }
 .tabbar { display: none; }
 .tabbar .badge { display: none; }
 @media (min-width: 1001px) {
-  .wrap > .tabbar { grid-column: 1; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding: 2px; }
+  .body > .tabbar { grid-column: 1; align-self: start; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding: 2px; }
   .tabbar a { display: flex; align-items: center; gap: 11px; padding: 9px 11px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--muted); flex: none; }
   .tabbar a:hover { background: var(--surface); color: var(--fg); }
   .tabbar a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -918,6 +927,7 @@ a.rainrow:hover strong { color: var(--accent); }
 
   <div class="banner" id="alerts" hidden></div>
 
+<div class="body">
 <nav class="tabbar" aria-label="Sections">
   <a href="#" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
   <a href="#wattson" data-tab="wattson"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>Wattson<span class="badge num" id="nb-wattson"></span></a>
@@ -999,6 +1009,7 @@ a.rainrow:hover strong { color: var(--accent); }
   </div>
 
   <div class="view" id="view-detail" hidden></div>
+  </div>
 </div>
 
 <div class="sheet" id="server-sheet" hidden>
@@ -1118,7 +1129,7 @@ function spark(values) {
     <line x1="0" x2="${w}" y1="${h - 2}" y2="${h - 2}" stroke="var(--line)" stroke-width="1"/>
     <path d="${line} L${w} ${h - 2} L0 ${h - 2} Z" fill="var(--accent-soft)"/>
     <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
-    <circle cx="${last[0] - 2}" cy="${last[1]}" r="2.5" fill="var(--accent)"/>
+    <path d="M${last[0] - 2} ${last[1]}h.01" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
   </svg>`;
 }
 
@@ -1290,12 +1301,13 @@ function renderHome() {
   renderLights();
   loadTrainsCard();
   $("waiting").innerHTML = waitingHtml(S.waiting || []);
-  $("feed").innerHTML = S.activity.slice(0, pcMQ.matches ? 12 : 5).map((e) => evRow(e, false)).join("") || `<p class="empty">Nothing in the last 30 days.</p>`;
+  $("feed").innerHTML = S.activity.slice(0, tallMQ.matches ? 25 : pcMQ.matches ? 12 : 5).map((e) => evRow(e, false)).join("") || `<p class="empty">Nothing in the last 30 days.</p>`;
 }
 
 // same width as the PC layout in the styles; the Activity card shows more there
 const pcMQ = matchMedia("(min-width: 1001px)");
-pcMQ.addEventListener("change", () => { closeSheet(); if (S && !current) renderHome(); });
+const tallMQ = matchMedia("(min-width: 1700px) and (min-height: 920px)");   // room for more trains and more history
+for (const q of [pcMQ, tallMQ]) q.addEventListener("change", () => { closeSheet(); if (S && !current) renderHome(); });
 
 /* ---------- lights ---------- */
 
@@ -1901,8 +1913,9 @@ async function loadTrainsCard() {
     const st = d.stations[0];
     if (!st) { $("tr-home").innerHTML = `<p class="empty">Pick a station on the Trains page.</p>`; return; }
     $("tr-home-meta").textContent = st.name;
+    const n = tallMQ.matches ? 6 : 3;
     const c = trCols(st);
-    $("tr-home").innerHTML = `<div class="trcols"><div class="trcol"><h4>${esc(c[0])}</h4>${trRows(st.north, 3, "N", c[0])}</div><div class="trcol"><h4>${esc(c[1])}</h4>${trRows(st.south, 3, "S", c[1])}</div></div>`
+    $("tr-home").innerHTML = `<div class="trcols"><div class="trcol"><h4>${esc(c[0])}</h4>${trRows(st.north, n, "N", c[0])}</div><div class="trcol"><h4>${esc(c[1])}</h4>${trRows(st.south, n, "S", c[1])}</div></div>`
       + (st.alerts.length ? `<p class="note">⚠ ${st.alerts.length} service alert${st.alerts.length > 1 ? "s" : ""}</p>` : "")
       + (d.feeds_down ? `<p class="note">Some MTA feeds didn't answer, so a few lines may be missing.</p>` : "");
   } catch (e) {
