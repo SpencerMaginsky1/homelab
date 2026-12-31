@@ -1739,7 +1739,7 @@ def summary():
         "now": int(time.time() * 1000),
         "health": {"level": level, "text": text, "items": problems + warnings},
         "uptime": server["uptime"] if server else None,
-        "apps": apps, "shortcuts": cfg.get("shortcuts", []),
+        "apps": apps, "shortcuts": cfg.get("shortcuts", []), "friend": cfg.get("friend"),
         "machines": machines, "monitors": monitors, "containers": ctrs,
         "minecraft": section(errors, "minecraft", minecraft),
         "weather": section(errors, "weather", weather),

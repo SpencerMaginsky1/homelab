@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
-/* Layout: status bar → launcher strip → 12-col grid of two independent columns (servers + containers | uptime + lights + minecraft + activity). Servers, monitors, containers and activity each open a detail view (#server-*, #monitor-*, #container-*, #activity); stacks to one column on phones */
+/* Layout: status bar → launcher strip → 12-col grid of two independent columns (see the PC block below). Servers, monitors, containers and activity each open a detail view (#server-*, #monitor-*, #container-*, #activity); stacks to one column on phones */
 :root {
   --bg: #eef1f4;
   --surface: #ffffff;
@@ -123,6 +123,9 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 .link .dot { width: 7px; height: 7px; color: var(--faint); }
 .link .dot.up { color: var(--ok); } .link .dot.down { color: var(--bad); } .link .dot.pending { color: var(--warn); }
 .link .dot.unknown { background: transparent; border: 1.5px solid var(--faint); }
+.link .glyph.withdot { position: relative; }
+.link .glyph.withdot .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 1.5px solid var(--surface); background-clip: border-box; }
+.link .glyph.withdot .dot.unknown { background: var(--surface); border-color: var(--faint); }
 .link .port { font-family: var(--font-data); font-size: 11px; color: var(--faint); }
 .link .glyph {
   width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center;
@@ -144,17 +147,36 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 .panel-head a.meta.go { color: var(--accent); font-weight: 600; }
 .stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
-/* wide screens: use the spare width for an Activity sidebar next to the two columns */
-.side { display: none; }
-@media (min-width: 1720px) {
-  .wrap { max-width: 1696px; }
-  .home-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr) 360px; }
-  .home-grid > .span-7, .home-grid > .span-5 { grid-column: auto; }
-  .side { display: block; min-width: 0; }
-  .side #activity-panel { position: sticky; top: 16px; max-height: calc(100vh - 32px); }
-  .side .feed { overflow-y: auto; min-height: 0; margin-right: -8px; padding-right: 8px; }
-  .side .ev { grid-template-columns: 62px 4px minmax(0, 1fr); gap: 8px; }
+/* PC (1001px and up): sections in a sidebar under the top bar; Home keeps only servers, trains, lights and activity.
+   Below that nothing here applies: tablets get every card on Home, phones also get the bottom tab bar. */
+@media (min-width: 1001px) {
+  .wrap { max-width: 1696px; display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 16px 20px; align-items: start; }
+  .wrap > * { grid-column: 1 / -1; }
+  .wrap > .view { grid-column: 2; }
+  #uptime-panel, #containers-panel, #mc-panel, #wa-panel, #term-panel { display: none; }
+  .home-grid > .stack { display: contents; }
+  .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "servers servers" "trains lights" "activity activity"; }
+  #servers-panel { grid-area: servers; } #trains-panel { grid-area: trains; }
+  #lights-panel { grid-area: lights; } #activity-panel { grid-area: activity; }
+  #lights-panel[hidden] ~ #trains-panel { grid-column: 1 / 3; }
+  #view-detail > .crumb { display: none; }   /* the sidebar already leads back */
 }
+@media (min-width: 1280px) {
+  .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(320px, .85fr); grid-template-rows: auto 1fr;
+               grid-template-areas: "servers servers activity" "trains lights activity"; }
+  /* as tall as the cards beside it, and the list scrolls inside */
+  #activity-panel { contain: size; min-height: 480px; }
+  #activity-panel .feed { overflow-y: auto; min-height: 0; margin-right: -8px; padding-right: 8px; }
+  #activity-panel .ev { grid-template-columns: 62px 4px minmax(0, 1fr); gap: 8px; }
+}
+@media (max-width: 1000px) { .pc-crumb { display: none; } }
+@media (min-width: 1001px) { .link.no-pc { display: none; } }
+.linkcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.linkcards .link { padding: 13px 14px; background: var(--sunk); border-color: var(--line); font-size: 14px; }
+.linkcards .link:hover { border-color: var(--accent); }
+.linkcards .glyph { width: 28px; height: 28px; border-radius: 7px; font-size: 12px; }
+.monitors.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 0 40px; }
+.monitors.two .mon { border-top-color: transparent; }
 
 /* lights (Kasa plugs): one big switch per lamp */
 .lights { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
@@ -604,7 +626,7 @@ a.rainrow:hover strong { color: var(--accent); }
   /* one column: lights first, then the old order (servers, uptime, containers, minecraft, activity) */
   .home-grid > .stack { display: contents; }
   .home-grid > .stack > .panel { grid-column: 1 / -1; }
-  #lights-panel { order: 0; } #servers-panel { order: 1; } #uptime-panel { order: 2; }
+  #lights-panel, #trains-panel, #wa-panel { order: 0; } #servers-panel { order: 1; } #uptime-panel { order: 2; }
   #containers-panel { order: 3; } #mc-panel { order: 4; } #term-panel { order: 4; } #activity-panel { order: 5; }
 }
 @media (max-width: 600px) {
@@ -775,8 +797,18 @@ a.rainrow:hover strong { color: var(--accent); }
 .trfilters button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .trfilters .rt { height: 17px; min-width: 17px; font-size: 10px; padding: 0 3px; }
 .trinfo { min-height: 1.4em; font-size: 13.5px; margin: 4px 0 0; }
-/* bottom tab bar: phones only */
+/* section links: a sidebar on a PC, a bottom tab bar on a phone, hidden in between */
 .tabbar { display: none; }
+.tabbar .badge { display: none; }
+@media (min-width: 1001px) {
+  .wrap > .tabbar { grid-column: 1; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; padding: 2px; }
+  .tabbar a { display: flex; align-items: center; gap: 11px; padding: 9px 11px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--muted); flex: none; }
+  .tabbar a:hover { background: var(--surface); color: var(--fg); }
+  .tabbar a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .tabbar svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .tabbar .badge:not(:empty) { display: inline-block; margin-left: auto; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--track); color: var(--muted); }
+  .tabbar .badge.bad { background: var(--bad-soft); color: var(--bad); }
+}
 @media (max-width: 700px) {
   body { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
   .tabbar {
@@ -788,6 +820,7 @@ a.rainrow:hover strong { color: var(--accent); }
     display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 0; border-radius: 8px;
     font-size: 10px; font-weight: 600; color: var(--muted); min-width: 0; white-space: nowrap;
   }
+  .tabbar .pc-only { display: none; }
   .tabbar a[aria-current="page"] { color: var(--accent); }
   .tabbar svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 }
@@ -879,6 +912,20 @@ a.rainrow:hover strong { color: var(--accent); }
 
   <div class="banner" id="alerts" hidden></div>
 
+<nav class="tabbar" aria-label="Sections">
+  <a href="#" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+  <a href="#wattson" data-tab="wattson"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>Wattson<span class="badge num" id="nb-wattson"></span></a>
+  <a href="#server-spencer-server" data-tab="server" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Servers<span class="badge num" id="nb-server"></span></a>
+  <a href="#containers" data-tab="containers" class="pc-only"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>Containers<span class="badge num" id="nb-containers"></span></a>
+  <a href="#uptime" data-tab="uptime" class="pc-only"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 9.5"/></svg>Uptime<span class="badge num" id="nb-uptime"></span></a>
+  <a href="#weather" data-tab="weather"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2.5V4M2.5 8H4M4.1 4.1l1 1M11.9 4.1l-1 1"/><path d="M5.2 10.6A3.5 3.5 0 1 1 11.4 7.5"/><path d="M9 20h8a3.5 3.5 0 0 0 .5-6.96A5 5 0 0 0 8.4 13.6 3.2 3.2 0 0 0 9 20z"/></svg>Weather</a>
+  <a href="#trains" data-tab="trains"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M9 21l2-4M15 21l-2-4M9 14h.01M15 14h.01"/></svg>Trains</a>
+  <a href="#minecraft" data-tab="minecraft"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>Minecraft<span class="badge num" id="nb-minecraft"></span></a>
+  <a href="#terminal" data-tab="terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/></svg>Terminal</a>
+  <a href="#activity" data-tab="activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Activity</a>
+  <a href="#friend" data-tab="friend" class="pc-only" id="friend-tab" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg><span id="friend-name"></span><span class="badge num" id="nb-friend"></span></a>
+</nav>
+
   <div class="view" id="view-home">
     <nav class="launch" aria-label="Quick links">
       <div class="group" id="apps"><span class="group-label">Server</span></div>
@@ -886,7 +933,7 @@ a.rainrow:hover strong { color: var(--accent); }
     </nav>
 
     <main class="grid home-grid">
-      <!-- two independent columns, so a tall card on one side never stretches the other side -->
+      <!-- grouped for tablets and phones; on a PC the stacks dissolve and the cards sit in named grid areas -->
       <div class="stack span-7">
         <section class="panel" id="servers-panel">
           <div class="panel-head"><h2>Servers</h2><span class="meta">Click a server for details</span></div>
@@ -942,25 +989,11 @@ a.rainrow:hover strong { color: var(--accent); }
           <div class="feed" id="feed"></div>
         </section>
       </div>
-
-      <!-- wide screens only: Activity moves here (placeActivity) -->
-      <aside class="side" id="side"></aside>
     </main>
   </div>
 
   <div class="view" id="view-detail" hidden></div>
 </div>
-
-<nav class="tabbar" aria-label="Sections">
-  <a href="#" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
-  <a href="#wattson" data-tab="wattson"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>Wattson</a>
-  <a href="#server-spencer-server" data-tab="server" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Servers</a>
-  <a href="#weather" data-tab="weather"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2.5V4M2.5 8H4M4.1 4.1l1 1M11.9 4.1l-1 1"/><path d="M5.2 10.6A3.5 3.5 0 1 1 11.4 7.5"/><path d="M9 20h8a3.5 3.5 0 0 0 .5-6.96A5 5 0 0 0 8.4 13.6 3.2 3.2 0 0 0 9 20z"/></svg>Weather</a>
-  <a href="#trains" data-tab="trains"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M9 21l2-4M15 21l-2-4M9 14h.01M15 14h.01"/></svg>Trains</a>
-  <a href="#minecraft" data-tab="minecraft"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>Minecraft</a>
-  <a href="#terminal" data-tab="terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/></svg>Terminal</a>
-  <a href="#activity" data-tab="activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Activity</a>
-</nav>
 
 <div class="sheet" id="server-sheet" hidden>
   <div class="sheet-card" role="dialog" aria-label="Choose a server">
@@ -1056,6 +1089,7 @@ const ago = (ms) => (ms ? `${fmtDur((Date.now() - ms) / 1000)} ago` : "–");
 /* ---------- shared bits ---------- */
 
 const crumb = `<a class="crumb" href="#">← Dashboard</a>`;
+const crumbUnder = (tab, label) => `<div class="toolbar"><a class="crumb" href="#">← Dashboard</a><span class="note pc-crumb">/</span><a class="crumb pc-crumb" href="#${tab}">${label}</a></div>`;
 const tile = (k, v, s, cls = "") => `<div class="stat"><div class="k">${k}</div><div class="v ${/[a-z]{3}.* /i.test(String(v)) ? "txt" : "num"} ${cls}">${esc(v)}</div><div class="s">${esc(s)}</div></div>`;
 const chartPanel = (key, title, tall) => `<section class="panel"><div class="panel-head"><h3>${title}</h3><div class="keys" id="k-${key}"></div></div><div class="chart${tall ? " tall" : ""}" id="c-${key}"></div></section>`;
 const tabs = () => `<div class="tabs" role="tablist" aria-label="Time range">${Object.entries(RANGES).map(([r, o]) =>
@@ -1145,7 +1179,38 @@ function waitingHtml(list) {
   return list.map((w) => `<a href="${esc(w.link || "#activity")}"><b>Update waiting for you: ${esc(w.svc)}.</b> ${esc(w.body.replace(/\. Run (.*)$/, ""))}. Run <code>sudo homelab-updater apply ${esc(w.svc)}</code></a>`).join("");
 }
 
+const shortcut = (s) => `<a class="link" href="${esc(s.url)}" target="_blank" rel="noopener"><span class="glyph">${esc(s.glyph)}</span>${esc(s.name)}</a>`;
+// config.json's "friend" ({name, links, monitors}): what this server runs for a friend gets its own page, not a place among mine
+const isFriends = (m) => !!(S && S.friend && (S.friend.monitors || []).includes(m.name));
+const monitorsOf = (s, friends) => s.monitors.filter((m) => isFriends(m) === friends);
+
+function monitorRows(list) {
+  return list.map((m) => {
+    const pad = Array(Math.max(0, 30 - m.beats.length)).fill(`<i class="none"></i>`).join("");
+    const beats = pad + m.beats.map((b) => `<i class="b${b}"></i>`).join("");
+    return `<a class="mon" href="#monitor-${m.id}"><div class="mon-name"><span class="dot st-${m.status}"></span><span>${esc(m.name)}</span></div>
+      <div class="beats">${beats}</div>
+      <span class="pct num ${m.uptime24 === 100 ? "dim" : ""}">${fmtUptime(m.uptime24)}</span></a>`;
+  }).join("") || `<p class="empty">No monitors found in Uptime Kuma.</p>`;
+}
+
 /* ---------- header and home ---------- */
+
+// PC sidebar: a tab says so when something on it needs a look, since those cards aren't on Home there
+const ctrBad = (c) => c.state !== "running" || c.health === "unhealthy";
+function badge(tab, text, bad) { const b = $(`nb-${tab}`); b.textContent = text; b.className = `badge num${bad ? " bad" : ""}`; }
+function renderBadges() {
+  const count = (tab, n, word) => badge(tab, n ? `${n} ${word}` : "", true);
+  count("server", S.machines.filter((m) => m.status !== "up").length, "down");
+  count("containers", S.containers.filter(ctrBad).length, "down");
+  const down = (friends) => monitorsOf(S, friends).filter((m) => m.status === 0 || m.status === 2).length;
+  count("uptime", down(false), "down");
+  count("friend", down(true), "down");
+  $("friend-tab").hidden = !S.friend;
+  $("friend-name").textContent = S.friend ? S.friend.name : "";
+  const mc = S.minecraft || { online: false };
+  badge("minecraft", !mc.online ? "off" : mc.players ? `${mc.players} on` : "", !mc.online);
+}
 
 function renderTop() {
   const h = S.health;
@@ -1154,6 +1219,8 @@ function renderTop() {
   const running = S.containers.filter((c) => c.state === "running").length;
   const up = S.monitors.filter((m) => m.status === 1).length;
   $("summary").innerHTML = `<span>${running}/${S.containers.length} containers</span><span>${up}/${S.monitors.length} monitors up</span>${S.uptime ? `<span>up ${fmtDur(S.uptime)}</span>` : ""}`;
+  renderBadges();
+  markTab();
   const w = S.weather;
   const nr = w && w.next_rain;
   const rainNote = nr ? ` · <span class="wxrain">${nr.start <= Date.now() ? `rain until ${esc(hShort(nr.end))}` : `rain ${esc(hShort(nr.start))}`}</span>` : "";
@@ -1177,10 +1244,10 @@ function tickClock() {
 function renderHome() {
   $("apps").innerHTML = `<span class="group-label">Server</span>` + S.apps.map((a) => {
     const tip = { up: "up", down: "down", pending: "failing checks", unknown: "not monitored", maintenance: "maintenance" }[a.state];
-    return `<a class="link" href="${esc(appUrl(a.port, a.path))}" target="_blank" rel="noopener" title="${esc(a.name)}: ${tip}"><span class="dot ${a.state}"></span>${esc(a.name)}<span class="port">:${a.port}</span></a>`;
+    return `<a class="link" href="${esc(appUrl(a.port, a.path))}" target="_blank" rel="noopener" title="${esc(a.name)}: ${tip}"><span class="glyph withdot">${esc(a.glyph || a.name.slice(0, 2))}<span class="dot ${a.state}"></span></span>${esc(a.name)}<span class="port">:${a.port}</span></a>`;
   }).join("");
-  $("shortcuts").innerHTML = `<span class="group-label">Shortcuts</span>` + S.shortcuts.map((s) =>
-    `<a class="link" href="${esc(s.url)}" target="_blank" rel="noopener"><span class="glyph">${esc(s.glyph)}</span>${esc(s.name)}</a>`).join("");
+  $("shortcuts").innerHTML = `<span class="group-label">Shortcuts</span>` + S.shortcuts.map(shortcut).join("")
+    + (S.friend ? `<a class="link no-pc" href="#friend"><span class="glyph">${esc(S.friend.name.slice(0, 2))}</span>${esc(S.friend.name)}</a>` : "");   // no room for a tab on a phone
   $("kuma-link").href = appUrl(3001);
 
   $("machines").innerHTML = S.machines.map((m) => {
@@ -1199,13 +1266,7 @@ function renderHome() {
     </a>`;
   }).join("") || `<p class="empty">No servers found in Beszel.</p>`;
 
-  $("monitors").innerHTML = S.monitors.map((m) => {
-    const pad = Array(Math.max(0, 30 - m.beats.length)).fill(`<i class="none"></i>`).join("");
-    const beats = pad + m.beats.map((b) => `<i class="b${b}"></i>`).join("");
-    return `<a class="mon" href="#monitor-${m.id}"><div class="mon-name"><span class="dot st-${m.status}"></span><span>${esc(m.name)}</span></div>
-      <div class="beats">${beats}</div>
-      <span class="pct num ${m.uptime24 === 100 ? "dim" : ""}">${fmtUptime(m.uptime24)}</span></a>`;
-  }).join("") || `<p class="empty">No monitors found in Uptime Kuma.</p>`;
+  $("monitors").innerHTML = monitorRows(monitorsOf(S, false));
 
   $("ctr-meta").textContent = ctrMeta(S.containers);
   $("containers").innerHTML = containerRows(S.containers);
@@ -1223,19 +1284,12 @@ function renderHome() {
   renderLights();
   loadTrainsCard();
   $("waiting").innerHTML = waitingHtml(S.waiting || []);
-  $("feed").innerHTML = S.activity.slice(0, wideMQ.matches ? 12 : 5).map((e) => evRow(e, false)).join("") || `<p class="empty">Nothing in the last 30 days.</p>`;
+  $("feed").innerHTML = S.activity.slice(0, pcMQ.matches ? 12 : 5).map((e) => evRow(e, false)).join("") || `<p class="empty">Nothing in the last 30 days.</p>`;
 }
 
-/* ---------- activity sidebar (wide screens) ---------- */
-
-const wideMQ = matchMedia("(min-width: 1720px)");
-function placeActivity() {
-  const p = $("activity-panel"), home = $("mc-panel").parentNode;
-  if (wideMQ.matches) { if (p.parentNode !== $("side")) $("side").appendChild(p); }
-  else if (p.parentNode !== home) home.appendChild(p);
-}
-wideMQ.addEventListener("change", () => { placeActivity(); if (S && !current) renderHome(); });
-placeActivity();
+// same width as the PC layout in the styles; the Activity card shows more there
+const pcMQ = matchMedia("(min-width: 1001px)");
+pcMQ.addEventListener("change", () => { closeSheet(); if (S && !current) renderHome(); });
 
 /* ---------- lights ---------- */
 
@@ -1440,7 +1494,7 @@ function renderMonitor(m) {
   const beats = m.beats;
   const fails = beats.filter((b) => b.status !== 1).length;
   const uCls = (u) => (u == null ? "" : u < 99 ? "bad" : u < 99.9 ? "warn" : "");
-  $("view-detail").innerHTML = `${crumb}
+  $("view-detail").innerHTML = `${isFriends(m) ? crumbUnder("friend", esc(S.friend.name)) : crumbUnder("uptime", "Uptime")}
     <div class="dhead">
       <div>
         <h2>${esc(m.name)} ${statusPill(m.status)}</h2>
@@ -1477,6 +1531,33 @@ function renderMonitor(m) {
     </section>`;
 }
 
+function renderUptime(s) {
+  const list = monitorsOf(s, false), up = list.filter((m) => m.status === 1).length, n = list.length;
+  $("view-detail").innerHTML = `${crumb}
+    <div class="dhead"><div><h2>Uptime <span class="health ${up === n ? "ok" : "bad"}"><span class="dot"></span>${up} of ${n} up</span></h2>
+      <div class="specs"><span>last 30 checks and 24-hour uptime · click a monitor for details</span></div></div>
+      <div class="dtools"><a href="${appUrl(3001)}" target="_blank" rel="noopener">Open Uptime Kuma →</a></div></div>
+    <section class="panel"><div class="monitors two">${monitorRows(list)}</div></section>`;
+}
+
+function renderFriend(s) {
+  const f = s.friend, list = monitorsOf(s, true);
+  if (!f) { $("view-detail").innerHTML = `${crumb}<p class="empty">Nothing is set up here (the "friend" part of config.json).</p>`; return; }
+  $("view-detail").innerHTML = `${crumb}
+    <div class="dhead"><div><h2>${esc(f.name)}</h2><div class="specs"><span>What this server runs for ${esc(f.name)}</span></div></div></div>
+    <section class="panel"><div class="panel-head"><h3>Shortcuts</h3></div><div class="linkcards">${(f.links || []).map(shortcut).join("")}</div></section>
+    <section class="panel"><div class="panel-head"><h3>Uptime</h3><span class="meta">last 30 checks · 24 h uptime · click for details</span></div>
+      <div class="monitors two">${list.length ? monitorRows(list) : `<p class="empty">No monitors.</p>`}</div></section>`;
+}
+
+function renderContainers(s) {
+  const bad = s.containers.filter(ctrBad).length;
+  $("view-detail").innerHTML = `${crumb}
+    <div class="dhead"><div><h2>Containers <span class="health ${bad ? "bad" : "ok"}"><span class="dot"></span>${bad ? `${bad} down` : "all running"}</span></h2>
+      <div class="specs"><span class="num">${ctrMeta(s.containers)}</span><span>click a container for graphs and logs</span></div></div></div>
+    <section class="panel">${ctrTable(s.containers)}</section>`;
+}
+
 function chartsMonitor(m) {
   drawChart("mrt", m.history.t, [{ name: "Response", color: "var(--accent)", values: m.history.ping }], fmtMs, AX.ms, { marks: m.history.down });
 }
@@ -1488,7 +1569,7 @@ function renderContainer(c) {
     c.health === "starting" ? ["Starting", "waiting for the first check", "warn"] :
     [`Failing`, `${c.failing || 0} failures in a row`, "bad"];
   const logs = c.logs.map((l) => `<span class="ts">${l.t ? esc(hms(l.t)) : " ".repeat(11)}</span>  <span class="${l.stream === "err" ? "err" : ""}">${esc(l.msg)}</span>`).join("\n");
-  $("view-detail").innerHTML = `${crumb}
+  $("view-detail").innerHTML = `${crumbUnder("containers", "Containers")}
     <div class="dhead">
       <div>
         <h2 class="mono">${esc(c.name)} ${healthPill(c)}</h2>
@@ -2641,12 +2722,13 @@ function drawCharts() {
 async function loadDetail(quiet) {
   const cur = current;
   if (!cur) return;
-  const path = cur.type === "trains" ? trPath() : cur.type === "wattson" ? `/api/wattson${cur.key ? `?id=${cur.key}` : ""}` : ["activity", "minecraft", "weather", "terminal"].includes(cur.type) ? `/api/${cur.type}` : cur.type === "weatherday" ? "/api/weather"
+  const path = ["uptime", "containers", "friend"].includes(cur.type) ? "/api/summary" : cur.type === "trains" ? trPath() : cur.type === "wattson" ? `/api/wattson${cur.key ? `?id=${cur.key}` : ""}` : ["activity", "minecraft", "weather", "terminal"].includes(cur.type) ? `/api/${cur.type}` : cur.type === "weatherday" ? "/api/weather"
     : `/api/${cur.type}/${cur.key}?range=${range}`;
   if (!quiet) { $("view-detail").innerHTML = `${crumb}<p class="loading">Loading…</p>`; detailSig = ""; }
   try {
     const data = await api(path);
     if (cur !== current) return;
+    if (path === "/api/summary") S = lightBusy.size && S ? { ...data, lights: S.lights } : data;
     const sig = JSON.stringify(data);
     if (quiet && sig === detailSig) return;
     const open = [...document.querySelectorAll("#view-detail details[open]")].map((d) => d.closest(".ev")?.textContent.slice(0, 80));
@@ -2655,6 +2737,9 @@ async function loadDetail(quiet) {
     else if (cur.type === "monitor") renderMonitor(data);
     else if (cur.type === "container") renderContainer(data);
     else if (cur.type === "minecraft") renderMinecraft(data, quiet);
+    else if (cur.type === "uptime") renderUptime(data);
+    else if (cur.type === "containers") renderContainers(data);
+    else if (cur.type === "friend") renderFriend(data);
     else if (cur.type === "event") renderEvent(data);
     else if (cur.type === "weather") renderWeather(data);
     else if (cur.type === "weatherday") renderWeatherDay(data, cur.key);
@@ -2840,6 +2925,7 @@ function renderWattson(d, quiet) {
 function renderWattsonHome(v) {
   if (!$("wa-home")) return;
   $("wa-state").innerHTML = v.connected ? `<span class="pill ok"><span class="dot"></span>listening</span>` : `<span class="pill bad"><span class="dot"></span>not connected</span>`;
+  badge("wattson", v.connected ? "" : "off", true);
   const rows = [];
   if (v.latest) rows.push(`<div class="row"><a href="#wattson">${esc(v.latest.name)}</a><span class="note">${esc(v.latest.project_name || v.latest.project)} · ${esc(waAgo(v.latest.at))}</span></div>`);
   for (const t of v.next || []) rows.push(`<div class="row"><span>${esc(t.text.replace(/^(the|a) /, ""))}</span><span class="note num">${esc(t.due - Date.now() / 1000 < 3 * 3600 ? waLeft(t.due) : waClock(t.due))}</span></div>`);
@@ -3093,12 +3179,21 @@ async function pollWattson() {
   } catch { /* the offline banner comes from the summary */ }
 }
 
+function markTab() {
+  const tab = !current ? "home" : current.type === "server" ? "server" : current.type === "minecraft" ? "minecraft" : current.type === "terminal" ? "terminal" : current.type === "trains" ? "trains" : current.type === "wattson" ? "wattson"
+    : current.type === "weather" || current.type === "weatherday" ? "weather"
+    : current.type === "activity" || current.type === "event" ? "activity"
+    : current.type === "monitor" ? (S && S.monitors.some((m) => String(m.id) === current.key && isFriends(m)) ? "friend" : "uptime")
+    : current.type === "container" ? "containers" : current.type;
+  document.querySelectorAll(".tabbar a").forEach((a) => { if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+}
+
 function route() {
   const h = location.hash.slice(1);
   const m = h.match(/^(server|monitor|container|event)-([a-z0-9-]+)$/);
   const wd = h.match(/^weather-day-([0-4])$/);
   const wa = h.match(/^wattson-([0-9a-f]{8})$/);
-  current = ["activity", "minecraft", "weather", "terminal", "trains", "wattson"].includes(h) ? { type: h } : wd ? { type: "weatherday", key: +wd[1] }
+  current = ["uptime", "containers", "friend", "activity", "minecraft", "weather", "terminal", "trains", "wattson"].includes(h) ? { type: h } : wd ? { type: "weatherday", key: +wd[1] }
     : wa ? { type: "wattson", key: wa[1] }
     : m ? { type: m[1], key: m[2] } : null;
   detail = null;
@@ -3107,10 +3202,7 @@ function route() {
   stopTrMap();
   closeSheet();
   waClose();
-  const tab = !current ? "home" : current.type === "server" ? "server" : current.type === "minecraft" ? "minecraft" : current.type === "terminal" ? "terminal" : current.type === "trains" ? "trains" : current.type === "wattson" ? "wattson"
-    : current.type === "weather" || current.type === "weatherday" ? "weather"
-    : current.type === "activity" || current.type === "event" ? "activity" : "";
-  document.querySelectorAll(".tabbar a").forEach((a) => { if (a.dataset.tab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  markTab();
   $("view-home").hidden = !!current;
   $("view-detail").hidden = !current;
   if (current) loadDetail(false);
@@ -3132,7 +3224,8 @@ const closeSheet = () => { $("server-sheet").hidden = true; };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
 
 document.addEventListener("click", (e) => {
-  if (e.target.closest('.tabbar a[data-tab="server"]')) { e.preventDefault(); if ($("server-sheet").hidden) openServerSheet(); else closeSheet(); return; }
+  if (!pcMQ.matches && e.target.closest('.tabbar a[data-tab="server"]')) {   // on a PC the server page has its own switcher
+    e.preventDefault(); if ($("server-sheet").hidden) openServerSheet(); else closeSheet(); return; }
   if (e.target.id === "server-sheet" || e.target.id === "sheet-close") { closeSheet(); return; }
   if (e.target.closest(".sheet-item")) closeSheet();  // the link itself navigates
   const tab = e.target.closest(".tabs button[data-range]");

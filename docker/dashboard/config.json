@@ -3,48 +3,57 @@
     {
       "name": "Uptime Kuma",
       "port": 3001,
-      "check": "kuma"
+      "check": "kuma",
+      "glyph": "UK"
     },
     {
       "name": "Beszel",
       "port": 8090,
-      "check": "beszel"
+      "check": "beszel",
+      "glyph": "BZ"
     },
     {
       "name": "Dawarich",
       "port": 3000,
-      "monitor": "Dawarich"
+      "monitor": "Dawarich",
+      "glyph": "DW"
     },
     {
       "name": "GolfApp",
       "port": 8001,
-      "monitor": "GolfApp"
+      "monitor": "GolfApp",
+      "glyph": "GA"
     },
     {
       "name": "Ship Tracker",
       "port": 8100,
-      "monitor": "Ship Tracker"
+      "monitor": "Ship Tracker",
+      "glyph": "ST"
     },
     {
       "name": "Tidehold",
       "port": 8200,
-      "monitor": "Tidehold"
+      "monitor": "Tidehold",
+      "glyph": "TH"
     },
     {
       "name": "NYC Trains",
       "port": 8400,
-      "monitor": "Trains"
+      "monitor": "Trains",
+      "glyph": "NT"
     },
     {
       "name": "Immich",
       "port": 2283,
-      "monitor": "Immich"
+      "monitor": "Immich",
+      "glyph": "IM"
     },
     {
       "name": "Plex",
       "port": 32400,
       "path": "/web",
-      "monitor": "Plex"
+      "monitor": "Plex",
+      "glyph": "PX"
     }
   ],
   "shortcuts": [
@@ -64,34 +73,42 @@
       "url": "https://claude.ai/"
     },
     {
-      "name": "Scav Hunt",
-      "glyph": "SH",
-      "url": "https://hunt.rx3productions.com/?e=AMNH-1115"
-    },
-    {
-      "name": "Hunt Dashboard",
-      "glyph": "HD",
-      "url": "https://hunt.rx3productions.com/dashboard/"
-    },
-    {
-      "name": "MET Upload",
-      "glyph": "MU",
-      "url": "https://met.rx3productions.com/"
-    },
-    {
-      "name": "MET Review",
-      "glyph": "MR",
-      "url": "https://met.rx3productions.com/review/"
-    },
-    {
-      "name": "MET Check",
-      "glyph": "MC",
-      "url": "https://met.rx3productions.com/check/"
-    },
-    {
       "name": "Seerr",
       "glyph": "SR",
       "url": "http://100.64.0.50:5055/"
     }
-  ]
+  ],
+  "friend": {
+    "name": "Friend",
+    "links": [
+      {
+        "name": "Scav Hunt",
+        "glyph": "SH",
+        "url": "https://hunt.rx3productions.com/?e=AMNH-1115"
+      },
+      {
+        "name": "Hunt Dashboard",
+        "glyph": "HD",
+        "url": "https://hunt.rx3productions.com/dashboard/"
+      },
+      {
+        "name": "MET Upload",
+        "glyph": "MU",
+        "url": "https://met.rx3productions.com/"
+      },
+      {
+        "name": "MET Review",
+        "glyph": "MR",
+        "url": "https://met.rx3productions.com/review/"
+      },
+      {
+        "name": "MET Check",
+        "glyph": "MC",
+        "url": "https://met.rx3productions.com/check/"
+      }
+    ],
+    "monitors": [
+      "MET capture"
+    ]
+  }
 }
