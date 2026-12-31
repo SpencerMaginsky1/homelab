@@ -150,6 +150,32 @@ class Layout(unittest.TestCase):
         page.click('.tabbar a[data-tab="server"]')
         self.assertTrue(page.locator("#server-sheet").is_visible())
 
+    def test_pc_page_reaches_both_edges(self):
+        for width in (1366, 1920, 2560):
+            with self.subTest(width=width):
+                page = self.open(width)
+                nav, home = self.box(page, ".tabbar"), self.box(page, "#view-home")
+                self.assertLessEqual(nav["x"], 24)
+                self.assertLessEqual(width - home["x"] - home["width"], 24)
+
+    def test_pc_wrapped_links_line_up_under_the_first(self):
+        apps = [{"name": f"Server app {i}", "glyph": "SA", "port": 8000 + i, "state": "up"} for i in range(16)]
+        page = self.open(1366, summary={**SUMMARY, "apps": apps})
+        rows = {}
+        for a in page.locator("#apps a").all():
+            b = a.bounding_box()
+            rows.setdefault(round(b["y"]), []).append(b["x"])
+        self.assertGreater(len(rows), 1)
+        self.assertEqual(len({round(min(x)) for x in rows.values()}), 1)
+        self.assertAlmostEqual(self.box(page, "#shortcuts a:first-of-type")["x"], min(rows[min(rows)]), delta=1)
+
+    def test_pc_labels_fit_before_the_links_load(self):
+        page = self.open(1440)
+        page.evaluate("document.querySelectorAll('.launch .link').forEach(a => a.remove())")
+        strip, first, second = (self.box(page, s) for s in (".launch", "#apps .group-label", "#shortcuts .group-label"))
+        self.assertLessEqual(first["y"] + first["height"], second["y"])
+        self.assertLessEqual(second["y"] + second["height"], strip["y"] + strip["height"])
+
     def test_friends_things_are_only_on_their_tab(self):
         page = self.open(1440)
         self.assertEqual(page.locator("#shortcuts a:visible").count(), 1)

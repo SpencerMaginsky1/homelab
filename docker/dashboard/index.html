@@ -150,10 +150,16 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 /* PC (1001px and up): sections in a sidebar under the top bar; Home keeps only servers, trains, lights and activity.
    Below that nothing here applies: tablets get every card on Home, phones also get the bottom tab bar. */
 @media (min-width: 1001px) {
-  .wrap { max-width: 1696px; display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 16px 20px; align-items: start; }
+  .wrap { max-width: none; display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 16px 20px; align-items: start; }
   .wrap > * { grid-column: 1 / -1; }
   .wrap > .view { grid-column: 2; }
   #uptime-panel, #containers-panel, #mc-panel, #wa-panel, #term-panel { display: none; }
+  /* the label has its own column, so links that wrap line up under the first link */
+  .launch .group { position: relative; padding-left: 100px; gap: 4px; min-height: 34px; }   /* room for the label before the links load */
+  .launch .shortcuts { min-height: 45px; }
+  .launch .group-label { position: absolute; left: 0; top: 0; line-height: 34px; }
+  .launch .shortcuts .group-label { top: 10px; }
+  .launch .link { padding: 7px 9px; }
   .home-grid > .stack { display: contents; }
   .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "servers servers" "trains lights" "activity activity"; }
   #servers-panel { grid-area: servers; } #trains-panel { grid-area: trains; }
