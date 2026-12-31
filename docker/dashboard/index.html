@@ -126,9 +126,12 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 .link .glyph.withdot { position: relative; }
 .link .glyph.withdot .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border: 1.5px solid var(--surface); background-clip: border-box; }
 .link .glyph.withdot .dot.unknown { background: var(--surface); border-color: var(--faint); }
+.link .glyph.pic { background: none; grid-template: 100% / 100%; }   /* logos that are not square stay inside */
+.link .glyph.pic img { display: block; width: 100%; height: 100%; object-fit: contain; }
+@media (prefers-color-scheme: dark) { .glyph img[src$="/github.svg"] { filter: invert(1); } }   /* a black logo */
 .link .port { font-family: var(--font-data); font-size: 11px; color: var(--faint); }
 .link .glyph {
-  width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center;
+  width: 22px; height: 22px; margin: -1px 0; border-radius: 5px; display: grid; place-items: center;
   background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; flex: none;
 }
 .shortcuts { border-top: 1px solid var(--line); padding-top: 10px; }
@@ -1203,7 +1206,9 @@ function waitingHtml(list) {
   return list.map((w) => `<a href="${esc(w.link || "#activity")}"><b>Update waiting for you: ${esc(w.svc)}.</b> ${esc(w.body.replace(/\. Run (.*)$/, ""))}. Run <code>sudo homelab-updater apply ${esc(w.svc)}</code></a>`).join("");
 }
 
-const shortcut = (s) => `<a class="link" href="${esc(s.url)}" target="_blank" rel="noopener"><span class="glyph">${esc(s.glyph)}</span>${esc(s.name)}</a>`;
+// a quick link's icon: icons/<icon>.svg, or its letters if it has none
+const linkIcon = (x, dot = "") => `<span class="glyph${x.icon ? " pic" : ""}${dot ? " withdot" : ""}">${x.icon ? `<img src="/icons/${encodeURIComponent(x.icon)}.svg" alt="">` : esc(x.glyph || x.name.slice(0, 2))}${dot}</span>`;
+const shortcut = (s) => `<a class="link" href="${esc(s.url)}" target="_blank" rel="noopener">${linkIcon(s)}${esc(s.name)}</a>`;
 // config.json's "friend" ({name, links, monitors}): what this server runs for a friend gets its own page, not a place among mine
 const isFriends = (m) => !!(S && S.friend && (S.friend.monitors || []).includes(m.name));
 const monitorsOf = (s, friends) => s.monitors.filter((m) => isFriends(m) === friends);
@@ -1268,10 +1273,10 @@ function tickClock() {
 function renderHome() {
   $("apps").innerHTML = `<span class="group-label">Server</span>` + S.apps.map((a) => {
     const tip = { up: "up", down: "down", pending: "failing checks", unknown: "not monitored", maintenance: "maintenance" }[a.state];
-    return `<a class="link" href="${esc(appUrl(a.port, a.path))}" target="_blank" rel="noopener" title="${esc(a.name)}: ${tip}"><span class="glyph withdot">${esc(a.glyph || a.name.slice(0, 2))}<span class="dot ${a.state}"></span></span>${esc(a.name)}<span class="port">:${a.port}</span></a>`;
+    return `<a class="link" href="${esc(appUrl(a.port, a.path))}" target="_blank" rel="noopener" title="${esc(a.name)}: ${tip}">${linkIcon(a, `<span class="dot ${a.state}"></span>`)}${esc(a.name)}<span class="port">:${a.port}</span></a>`;
   }).join("");
   $("shortcuts").innerHTML = `<span class="group-label">Shortcuts</span>` + S.shortcuts.map(shortcut).join("")
-    + (S.friend ? `<a class="link no-pc" href="#friend"><span class="glyph">${esc(S.friend.name.slice(0, 2))}</span>${esc(S.friend.name)}</a>` : "");   // no room for a tab on a phone
+    + (S.friend ? `<a class="link no-pc" href="#friend">${linkIcon({ icon: "person" })}${esc(S.friend.name)}</a>` : "");   // no room for a tab on a phone
   $("kuma-link").href = appUrl(3001);
 
   $("machines").innerHTML = S.machines.map((m) => {

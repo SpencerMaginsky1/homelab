@@ -4,78 +4,78 @@
       "name": "Uptime Kuma",
       "port": 3001,
       "check": "kuma",
-      "glyph": "UK"
+      "icon": "uptime-kuma"
     },
     {
       "name": "Beszel",
       "port": 8090,
       "check": "beszel",
-      "glyph": "BZ"
+      "icon": "beszel"
     },
     {
       "name": "Dawarich",
       "port": 3000,
       "monitor": "Dawarich",
-      "glyph": "DW"
+      "icon": "dawarich"
     },
     {
       "name": "GolfApp",
       "port": 8001,
       "monitor": "GolfApp",
-      "glyph": "GA"
+      "icon": "golf"
     },
     {
       "name": "Ship Tracker",
       "port": 8100,
       "monitor": "Ship Tracker",
-      "glyph": "ST"
+      "icon": "ship"
     },
     {
       "name": "Tidehold",
       "port": 8200,
       "monitor": "Tidehold",
-      "glyph": "TH"
+      "icon": "hex"
     },
     {
       "name": "NYC Trains",
       "port": 8400,
       "monitor": "Trains",
-      "glyph": "NT"
+      "icon": "trains"
     },
     {
       "name": "Immich",
       "port": 2283,
       "monitor": "Immich",
-      "glyph": "IM"
+      "icon": "immich"
     },
     {
       "name": "Plex",
       "port": 32400,
       "path": "/web",
       "monitor": "Plex",
-      "glyph": "PX"
+      "icon": "plex"
     }
   ],
   "shortcuts": [
     {
       "name": "VS Code → Server",
-      "glyph": "VS",
-      "url": "vscode://vscode-remote/ssh-remote+spencer-server/home/spencer/Desktop/Claude"
+      "url": "vscode://vscode-remote/ssh-remote+spencer-server/home/spencer/Desktop/Claude",
+      "icon": "vscode"
     },
     {
       "name": "GitHub",
-      "glyph": "GH",
-      "url": "https://github.com/SpencerMaginsky1"
+      "url": "https://github.com/SpencerMaginsky1",
+      "icon": "github"
     },
     {
       "name": "Claude",
-      "glyph": "C",
-      "url": "https://claude.ai/"
+      "url": "https://claude.ai/",
+      "icon": "claude"
     },
     {
       "name": "Seerr",
-      "glyph": "SR",
-      "url": "http://100.64.0.50:5055/"
+      "url": "http://100.64.0.50:5055/",
+      "icon": "seerr"
     }
   ],
   "friend": {
@@ -83,28 +83,28 @@
     "links": [
       {
         "name": "Scav Hunt",
-        "glyph": "SH",
-        "url": "https://hunt.rx3productions.com/?e=AMNH-1115"
+        "url": "https://hunt.rx3productions.com/?e=AMNH-1115",
+        "icon": "compass"
       },
       {
         "name": "Hunt Dashboard",
-        "glyph": "HD",
-        "url": "https://hunt.rx3productions.com/dashboard/"
+        "url": "https://hunt.rx3productions.com/dashboard/",
+        "icon": "chart"
       },
       {
         "name": "MET Upload",
-        "glyph": "MU",
-        "url": "https://met.rx3productions.com/"
+        "url": "https://met.rx3productions.com/",
+        "icon": "upload"
       },
       {
         "name": "MET Review",
-        "glyph": "MR",
-        "url": "https://met.rx3productions.com/review/"
+        "url": "https://met.rx3productions.com/review/",
+        "icon": "eye"
       },
       {
         "name": "MET Check",
-        "glyph": "MC",
-        "url": "https://met.rx3productions.com/check/"
+        "url": "https://met.rx3productions.com/check/",
+        "icon": "check"
       }
     ],
     "monitors": [

@@ -1,0 +1,3 @@
+Icons for the quick links (config.json "icon": the file name without .svg). Kept here so the page loads nothing from outside.
+From homarr-labs/dashboard-icons (Apache 2.0; the logos belong to their owners): beszel, claude, dawarich, github, immich, linkedin, plex, seerr, uptime-kuma, vscode.
+Made for this dashboard: briefcase, chart, check, compass, eye, golf, hex, person, ship, trains, upload.

@@ -1973,14 +1973,14 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass   # the browser stopped (seeking, closed the video)
 
-    def send(self, code, body, ctype="application/json", headers=None):
+    def send(self, code, body, ctype="application/json", headers=None, cache="no-store"):
         data = body if isinstance(body, bytes) else (json.dumps(body, ensure_ascii=False) if ctype == "application/json" else body).encode()
         self.send_response(code)
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith(("text/", "application/json")) else ""))
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(data)
@@ -1998,6 +1998,13 @@ class Handler(BaseHTTPRequestHandler):
                 name, ctype = STATIC[p]
                 with open(os.path.join(HERE, name), "rb") as f:
                     return self.send(200, f.read(), ctype)
+            m = re.fullmatch(r"/icons/([a-z0-9-]+)\.svg", p)   # the quick links' icons (icons/README)
+            if m:
+                try:
+                    with open(os.path.join(HERE, "icons", m.group(1) + ".svg"), "rb") as f:
+                        return self.send(200, f.read(), "image/svg+xml", cache="max-age=86400")
+                except FileNotFoundError:
+                    return self.send(404, {"error": "not found"})
             if p == "/ping":
                 return self.send(200, "ok", "text/plain")
             if p == "/api/auth/status":

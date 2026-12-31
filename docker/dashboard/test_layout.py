@@ -15,7 +15,8 @@ import unittest
 
 from playwright.sync_api import sync_playwright
 
-HTML = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"), encoding="utf-8").read()
+HERE = os.path.dirname(os.path.abspath(__file__))
+HTML = open(os.path.join(HERE, "index.html"), encoding="utf-8").read()
 NOW = int(time.time() * 1000)
 
 
@@ -31,7 +32,7 @@ def container(name):
 
 SUMMARY = {
     "now": NOW, "health": {"level": "ok", "text": "All systems normal", "items": []}, "uptime": 90000, "errors": {}, "waiting": [],
-    "apps": [{"name": "Plex", "glyph": "PX", "port": 32400, "state": "up"}],
+    "apps": [{"name": "Plex", "icon": "plex", "port": 32400, "state": "up"}],
     "friend": {"name": "Pal", "links": [{"name": "Pal site", "glyph": "PS", "url": "https://example.com/pal"}], "monitors": ["Monitor 14"]},
     "shortcuts": [{"name": "GitHub", "glyph": "GH", "url": "https://example.com"}],
     "machines": [machine("spencer-server"), machine("raspberrypi")],
@@ -77,6 +78,8 @@ class Layout(unittest.TestCase):
                 return route.abort()
             if path == "/":
                 return route.fulfill(body=HTML, content_type="text/html")
+            if path.startswith("/icons/") and os.path.exists(HERE + path):
+                return route.fulfill(path=HERE + path, content_type="image/svg+xml")
             if path in replies:
                 return route.fulfill(body=json.dumps(replies[path]), content_type="application/json")
             return route.fulfill(status=404, body="{}", content_type="application/json")
@@ -235,7 +238,12 @@ class Layout(unittest.TestCase):
 
     def test_server_links_have_icons_with_a_status_dot(self):
         page = self.open(1440)
-        self.assertEqual(page.locator("#apps .glyph").first.inner_text(), "PX")
+        page.wait_for_function("document.querySelector('#apps .glyph img').naturalWidth > 0")
+        for logo in ("plex", "beszel", "dawarich"):   # square, and two taller than wide: all stay inside the icon's box
+            fits = page.evaluate("""async (logo) => { const i = document.querySelector('#apps .glyph img'); i.src = `/icons/${logo}.svg`; await i.decode();
+                const a = i.getBoundingClientRect(), b = i.parentElement.getBoundingClientRect(); return a.height <= b.height + 0.5 && a.width <= b.width + 0.5; }""", logo)
+            self.assertTrue(fits, logo)
+        self.assertEqual(page.locator("#shortcuts .glyph").first.inner_text(), "GH")   # no icon set: its letters
         self.assertEqual(page.locator("#apps .glyph .dot.up").count(), 1)
         app, short = (self.box(page, f"{s} a:first-of-type .glyph") for s in ("#apps", "#shortcuts"))
         self.assertEqual((app["width"], app["height"]), (short["width"], short["height"]))   # same icon as the shortcuts
@@ -275,6 +283,18 @@ class Layout(unittest.TestCase):
         page.set_viewport_size({"width": 1440, "height": 900})
         self.assertEqual(set(self.cards(page)), PC_HOME)
         self.assertEqual(self.errors, [])
+
+
+class Icons(unittest.TestCase):
+    def test_every_icon_in_the_config_exists_and_is_a_plain_picture(self):
+        with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+        links = cfg["apps"] + cfg["shortcuts"] + (cfg.get("friend") or {}).get("links", [])
+        for name in {x["icon"] for x in links if x.get("icon")} | {"person"}:
+            with self.subTest(icon=name), open(os.path.join(HERE, "icons", name + ".svg"), encoding="utf-8") as f:
+                svg = f.read()
+                self.assertIn("<svg", svg)
+                self.assertNotRegex(svg, r"(?i)<script|\son\w+=|<foreignObject|href=[\"']https?:")
 
 
 if __name__ == "__main__":
