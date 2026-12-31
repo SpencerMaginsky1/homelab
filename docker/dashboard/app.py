@@ -213,15 +213,17 @@ def beszel_systems():
     def load():
         with closing(db(BESZEL_DB)) as c:
             details = {r["system"]: dict(r) for r in c.execute("select * from system_details")}
-            hour = since_utc(3600) + ".000Z"
+            span, typ = RANGES["24h"]
+            day = since_utc(span) + ".000Z"
             out = []
             for r in c.execute("select id, name, status, info, updated from systems order by name"):
                 info = json.loads(r["info"] or "{}")
                 last = c.execute("select stats from system_stats where system=? and type='1m' order by created desc limit 1",
                                  (r["id"],)).fetchone()
                 st = json.loads(last["stats"]) if last else {}
-                spark = [json.loads(x["stats"]).get("cpu", 0) for x in c.execute(
-                    "select stats from system_stats where system=? and type='1m' and created>=? order by created", (r["id"], hour))]
+                # [time, CPU %] for the card's 24-hour graph (20-minute averages, as on the server's own page)
+                spark = [[utc_ms(x["created"]), json.loads(x["stats"]).get("cpu", 0)] for x in c.execute(
+                    "select created, stats from system_stats where system=? and type=? and created>=? order by created", (r["id"], typ, day))]
                 d = details.get(r["id"], {})
                 t = st.get("t") or {}
                 tk = temp_keys(t)

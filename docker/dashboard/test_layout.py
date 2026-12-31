@@ -21,7 +21,7 @@ NOW = int(time.time() * 1000)
 
 def machine(name):
     return {"id": name, "name": name, "status": "up", "os": "Linux", "cpu_model": "CPU", "cpu": 5, "ram": [4, 16], "disk": [70, 450],
-            "drives": [], "temp": 50, "uptime": 90000, "spark": [1, 5, 2, 8]}
+            "drives": [], "temp": 50, "uptime": 90000, "spark": [[NOW - (72 - i) * 1200e3, i % 9] for i in range(73)]}
 
 
 def container(name):
@@ -191,6 +191,22 @@ class Layout(unittest.TestCase):
         strip, first, second = (self.box(page, s) for s in (".launch", "#apps .group-label", "#shortcuts .group-label"))
         self.assertLessEqual(first["y"] + first["height"], second["y"])
         self.assertLessEqual(second["y"] + second["height"], strip["y"] + strip["height"])
+
+    def test_cpu_graph_covers_a_day_and_shows_a_gap(self):
+        def lines(page, i):   # the x of every point, one list per unbroken line (the graph is 240 wide)
+            d = page.locator("#machines .machine").nth(i).locator("svg path").nth(1).get_attribute("d")
+            return [[float(x) for x in re.findall(r"[ML]?([\d.]+) [\d.]+", part)] for part in d.split("M") if part]
+        s = copy.deepcopy(SUMMARY)
+        day = s["machines"][0]["spark"]
+        s["machines"][1]["spark"] = [p for p in day if not NOW - 18 * 3.6e6 < p[0] < NOW - 6 * 3.6e6]   # off for 12 hours
+        page = self.open(1440, summary=s)
+        self.assertIn("CPU, last 24 hours", page.locator("#machines").inner_text())
+        whole, = lines(page, 0)
+        self.assertAlmostEqual(whole[0], 0, delta=2)
+        self.assertAlmostEqual(whole[-1], 240, delta=2)
+        before, after = lines(page, 1)
+        self.assertAlmostEqual(before[-1], 60, delta=5)    # 18 hours ago = a quarter of the way
+        self.assertAlmostEqual(after[0], 180, delta=5)     # 6 hours ago = three quarters
 
     def test_friends_things_are_only_on_their_tab(self):
         page = self.open(1440)
