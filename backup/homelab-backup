@@ -63,7 +63,7 @@ stage() {  # databases and package lists, written just before each snapshot
   sqlite_copy /home/spencer/Desktop/docker/uptime-kuma/data/kuma.db           "$STAGE/db/kuma.db"
   sqlite_copy /home/spencer/Desktop/docker/beszel/beszel_data/data.db         "$STAGE/db/beszel-data.db"
   sqlite_copy /home/spencer/Desktop/docker/beszel/beszel_data/auxiliary.db    "$STAGE/db/beszel-auxiliary.db"
-  sqlite_copy /home/spencer/repos/AR-Infrastructure/crowd-sourced-scavenger-hunt/server/data/hunt.db "$STAGE/db/hunt.db"
+  sqlite_copy /home/spencer/.local/share/scavenger-hunt/data/hunt.db "$STAGE/db/hunt.db"
   apt-mark showmanual            > "$STAGE/packages/apt-manual.txt"
   dpkg --get-selections          > "$STAGE/packages/dpkg-selections.txt"
   snap list                      > "$STAGE/packages/snap-list.txt" 2>/dev/null
