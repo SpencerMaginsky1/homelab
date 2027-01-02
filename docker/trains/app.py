@@ -508,7 +508,8 @@ SCHED_URL = os.environ.get("SCHED_URL", "https://rrgtfsfeeds.s3.amazonaws.com/gt
 LIVE_AHEAD = 50 * 60          # a trip starting within this many seconds uses the live feeds; later, the timetable
 SCHED_WINDOW = 4 * 3600       # connections searched after the start time
 _sched_lock = threading.Lock()
-_sched = {"zip": None, "at": 0.0, "days": {}}   # days: "YYYYMMDD" -> [trip], newest few kept
+SCHED_DAYS = 4                # service days kept in memory, ~40 MB each; a trip needs two (its own and the one before)
+_sched = {"zip": None, "at": 0.0, "days": {}}   # days: "YYYYMMDD" -> [trip], the last used at the end
 
 
 def _sched_zip():
@@ -536,6 +537,7 @@ def _sched_day(ymd):
     with _sched_lock:
         z = _sched_zip()
         if ymd in _sched["days"]:
+            _sched["days"][ymd] = _sched["days"].pop(ymd)
             return _sched["days"][ymd]
         t0, wd = time.time(), time.strptime(ymd, "%Y%m%d").tm_wday
         active = set()
@@ -562,7 +564,9 @@ def _sched_day(ymd):
                     stops.setdefault(tid, []).append((sid, base + int(h) * 3600 + int(m) * 60 + int(s)))
         trips = [{"id": tid, "route": route[tid], "stops": sorted(st, key=lambda x: x[1])} for tid, st in stops.items()]
         _sched["days"][ymd] = trips
-        for old in sorted(_sched["days"])[:-3]:
+        # the one used longest ago goes, not the earliest: after one question about a later day, today's and yesterday's
+        # were thrown out as soon as they were made, and every trip took 3-8 s (2027-01-02)
+        for old in list(_sched["days"])[:-SCHED_DAYS]:
             del _sched["days"][old]
         log(f"timetable for {ymd}: {len(trips)} trains in {time.time() - t0:.0f} s")
         return trips
